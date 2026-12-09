@@ -15,6 +15,16 @@ static void invariant(void) {
         assert(((unsigned char)session->raw[session->cursor]&0xc0u)!=0x80u);
     assert(shizc_utf8_valid(session->raw,session->length));
     assert(shizc_utf8_valid(session->preedit,strlen(session->preedit)));
+    assert(session->temporary_ascii<=1 && session->shifted_sequence_count<=2);
+    assert(session->literal[session->length]==0);
+    for(size_t i=0;i<session->length;++i) {
+        assert(session->literal[i]<=1);
+        if(session->literal[i]) assert((unsigned char)session->raw[i]<0x80);
+    }
+    size_t count=0;
+    for(const unsigned char *p=(const unsigned char*)session->preedit;*p;++p)
+        count+=(*p&0xc0u)!=0x80u;
+    assert(session->preedit_cursor<=count);
     if(session->mode==SZ_CONVERTED) {
         assert(session->candidates.count>0 && session->candidates.count<=SHIZC_MAX_CANDIDATES);
         assert(session->selected<session->candidates.count);
@@ -64,6 +74,45 @@ int main(int argc,char **argv) {
     key(SZ_KEY_ESCAPE,0,0);preedit("");
     type("ABC123");key(SZ_KEY_F10,0,0);preedit("ABC123");
     key(SZ_KEY_ENTER,0,0);assert(!strcmp(session->commit,"ABC123"));
+    /* Mozc's default ASCII_INPUT_MODE: a single shifted initial keeps lowercase
+     * ASCII, a run of shifted letters ends on the next unshifted alphabet. */
+    clear();type("kana");
+    for(const char *p="ABC";*p;++p) assert(key(SZ_KEY_TEXT,(uint32_t)*p,SZ_MOD_SHIFT)==1);
+    preedit("かなABC");assert(!session->commit[0]);
+    type("ka");preedit("かなABCか");assert(!session->commit[0]);
+    key(SZ_KEY_ENTER,0,0);assert(!strcmp(session->commit,"かなABCか"));
+    type("ka");preedit("か");
+    clear();type("Google");preedit("Google");
+    key(SZ_KEY_SPACE,0,0);
+    int found_literal=0;
+    for(size_t i=0;i<session->candidates.count;++i)
+        found_literal|=!strcmp(session->candidates.items[i].text,"Google");
+    assert(found_literal);
+    key(SZ_KEY_ESCAPE,0,0);preedit("Google");
+    key(SZ_KEY_SHIFT,0,0);type("ka");preedit("Googleか");
+    clear();type("aAa");preedit("あAa");
+    assert(key(SZ_KEY_SHIFT,0,0)==1);type("a");preedit("あAaあ");
+    key(SZ_KEY_SHIFT,0,0);type("a");preedit("あAaああ");
+    clear();type("AaAAa");preedit("AaAAあ");
+    clear();type("D&D2a");preedit("D&D2a");
+    clear();type("AA.a");preedit("AA.a");
+    /* Same switch semantics with CapsLock, as in Mozc's composer tests. */
+    clear();key(SZ_KEY_TEXT,'A',SZ_MOD_CAPS);preedit("あ");
+    key(SZ_KEY_TEXT,'a',SZ_MOD_CAPS|SZ_MOD_SHIFT);preedit("あa");
+    key(SZ_KEY_TEXT,'B',SZ_MOD_CAPS);preedit("あaB");
+    key(SZ_KEY_TEXT,'c',SZ_MOD_CAPS|SZ_MOD_SHIFT);
+    key(SZ_KEY_TEXT,'c',SZ_MOD_CAPS|SZ_MOD_SHIFT);
+    key(SZ_KEY_TEXT,'D',SZ_MOD_CAPS);key(SZ_KEY_TEXT,'A',SZ_MOD_CAPS);preedit("あaBccだ");
+    clear();type("Aa");key(SZ_KEY_TEXT,0x304b,0);type("na");preedit("Aaかな");
+    /* Editing must not feed existing ASCII letters back into romaji conversion. */
+    clear();type("ABC");key(SZ_KEY_LEFT,0,0);key(SZ_KEY_BACKSPACE,0,0);preedit("AC");
+    type("e");preedit("AeC");
+    key(SZ_KEY_HOME,0,0);type("ka");preedit("かAeC");
+    key(SZ_KEY_END,0,0);type("na");preedit("かAeCな");
+    key(SZ_KEY_BACKSPACE,0,0);preedit("かAeC");
+    key(SZ_KEY_ENTER,0,0);assert(!strcmp(session->commit,"かAeC"));
+    clear();key(SZ_KEY_TEXT,0xff21,0);key(SZ_KEY_TEXT,0xff22,0);
+    key(SZ_KEY_F10,0,0);preedit("AB");
     clear();type("nihon");
     assert(key(SZ_KEY_SPACE,0,0)==1 && session->mode==SZ_CONVERTED);
     assert(session->candidates.count>1);
@@ -114,13 +163,25 @@ int main(int argc,char **argv) {
     key(SZ_KEY_BACKSPACE,0,0);assert(strlen(session->preedit)==1020);
     assert(key(SZ_KEY_TEXT,'a',0)==1 && strlen(session->preedit)==1023);
     assert(key(SZ_KEY_TEXT,'a',0)==-1 && strlen(session->preedit)==1023);
+    assert(key(SZ_KEY_TEXT,'A',SZ_MOD_SHIFT)==-1);
+    assert(!session->temporary_ascii && !session->shifted_sequence_count);
+    key(SZ_KEY_BACKSPACE,0,0);key(SZ_KEY_TEXT,'a',0);
+    assert(strlen(session->preedit)==1023 && !session->temporary_ascii);
+    clear();type("A");accepted=1;
+    while(key(SZ_KEY_TEXT,'b',0)==1) ++accepted;
+    assert(accepted==1023 && strlen(session->preedit)==1023);
+    assert(session->temporary_ascii);
+    key(SZ_KEY_BACKSPACE,0,0);assert(strlen(session->preedit)==1022);
+    assert(key(SZ_KEY_TEXT,'c',0)==1 && strlen(session->preedit)==1023);
     clear();
     /* Exercise mixed state transitions, malformed scalar input, and cursor bounds. */
-    for(unsigned i=0;i<5000;++i) {
+    for(unsigned i=0;i<25000;++i) {
         enum shizc_key k=(enum shizc_key)(rand32()%(SZ_KEY_OTHER+1));
         uint32_t cp='a'+rand32()%26;
         if((i%23)==0) cp=0x3041+rand32()%80;
         unsigned modifiers=(i%19)==0?SZ_MOD_CTRL:0;
+        if((i%7)==0) {cp='A'+rand32()%26;modifiers|=SZ_MOD_SHIFT;}
+        if((i%11)==0) modifiers|=SZ_MOD_CAPS;
         (void)key(k,cp,modifiers);
         if((i%211)==0) clear();
     }
@@ -128,6 +189,6 @@ int main(int argc,char **argv) {
     const unsigned char *bytes=(const unsigned char*)session;
     for(size_t i=0;i<sizeof(*session);++i) assert(bytes[i]==0);
     free(session);shizc_engine_close(engine);
-    puts("session: editing, mode changes, candidates, limits, 5000 state transitions passed");
+    puts("session: Mozc Shift/Caps, mixed ASCII/kana editing, candidates, limits, 25000 state transitions passed");
     return 0;
 }

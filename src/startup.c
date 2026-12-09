@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
+#define _POSIX_C_SOURCE 200809L
 #include "shizc.h"
 #include "shizc_startup.h"
 #if defined(__GNUC__)
@@ -11,15 +12,22 @@
 #pragma GCC diagnostic pop
 #endif
 #include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #define SHIZC_COMPONENT "org.freedesktop.IBus.Shizc"
+#define ADDRESS_LIMIT 4096u
+#define ADDRESS_FILE_LIMIT 16384u
 #ifndef SHIZC_ICON
 #define SHIZC_ICON "/usr/share/icons/hicolor/scalable/apps/shizc.svg"
 #endif
 
 gboolean shizc_ibus_address_is_local(const gchar *address) {
-    if(!address || !g_str_has_prefix(address,"unix:") || strchr(address,';')) return FALSE;
+    if(!address || strnlen(address,ADDRESS_LIMIT+1)>ADDRESS_LIMIT ||
+       !g_str_has_prefix(address,"unix:") || strchr(address,';')) return FALSE;
     /* g_dbus_is_supported_address validates escaping and Unix key/value grammar. */
     if(!g_dbus_is_supported_address(address,NULL)) return FALSE;
     gchar **parts=g_strsplit(address+5,",",-1);
@@ -32,25 +40,92 @@ gboolean shizc_ibus_address_is_local(const gchar *address) {
     return endpoints==1;
 }
 
-gchar *shizc_ibus_resolve_address(GError **error) {
-    errno=0;
-    const gchar *address=ibus_get_address();
-    int saved=errno;
-    if(!address || !*address) {
-        if(saved==EPERM || saved==EACCES)
-            g_set_error_literal(error,G_IO_ERROR,G_IO_ERROR_PERMISSION_DENIED,
-                "IBus address discovery was denied; the daemon PID liveness check must be permitted");
-        else
-            g_set_error_literal(error,G_IO_ERROR,G_IO_ERROR_NOT_FOUND,
-                "No running local IBus daemon was found; select IBus with im-config and log in again");
-        return NULL;
-    }
+static gchar *validate_address(const gchar *address,GError **error) {
     if(!shizc_ibus_address_is_local(address)) {
         g_set_error_literal(error,G_IO_ERROR,G_IO_ERROR_INVALID_ARGUMENT,
                             "IBus requires one explicit local unix:path or unix:abstract address");
         return NULL;
     }
     return g_strdup(address);
+}
+
+gchar *shizc_ibus_resolve_address(GError **error) {
+    /* libibus supplies its normal X11/Wayland filename, but its address reader
+     * uses blocking fopen(). A FIFO or device there could hang before the
+     * connection timeout is installed. Read one bounded regular-file snapshot. */
+    const gchar *environment=g_getenv("IBUS_ADDRESS");
+    if(environment) {
+        if(*environment) return validate_address(environment,error);
+        g_set_error_literal(error,G_IO_ERROR,G_IO_ERROR_NOT_FOUND,"IBUS_ADDRESS is empty");
+        return NULL;
+    }
+    const gchar *path=ibus_get_socket_path();
+    int fd=path?open(path,O_RDONLY|O_CLOEXEC|O_NONBLOCK):-1;
+    if(fd<0) {
+        int saved=path?errno:ENOENT;
+        g_set_error_literal(error,G_IO_ERROR,g_io_error_from_errno(saved),
+            "Cannot read the local IBus address file; select IBus with im-config and log in again");
+        return NULL;
+    }
+    struct stat st;
+    if(fstat(fd,&st)) {
+        int saved=errno;close(fd);
+        g_set_error_literal(error,G_IO_ERROR,g_io_error_from_errno(saved),"Cannot inspect the IBus address file");
+        return NULL;
+    }
+    if(!S_ISREG(st.st_mode) || st.st_size<0 || (uint64_t)st.st_size>ADDRESS_FILE_LIMIT) {
+        close(fd);
+        g_set_error_literal(error,G_IO_ERROR,G_IO_ERROR_INVALID_DATA,
+                            "IBus address must be a regular file of at most 16 KiB");
+        return NULL;
+    }
+    char contents[ADDRESS_FILE_LIMIT+1];size_t used=0;
+    while(used<sizeof(contents)) {
+        ssize_t n=read(fd,contents+used,sizeof(contents)-used);
+        if(n<0 && errno==EINTR) continue;
+        if(n<0) {
+            int saved=errno;close(fd);
+            g_set_error_literal(error,G_IO_ERROR,g_io_error_from_errno(saved),"Cannot read the IBus address file");
+            return NULL;
+        }
+        if(!n) break;
+        used+=(size_t)n;
+    }
+    close(fd);
+    if(used>ADDRESS_FILE_LIMIT || memchr(contents,'\0',used)) {
+        g_set_error_literal(error,G_IO_ERROR,G_IO_ERROR_INVALID_DATA,"Invalid or oversized IBus address file");
+        return NULL;
+    }
+    contents[used]='\0';
+    const char *address=NULL;gint64 daemon_pid=0;gboolean have_pid=FALSE;
+    for(char *line=contents;line;) {
+        char *next=strchr(line,'\n');
+        if(next) *next++='\0';
+        size_t n=strlen(line);
+        if(n && line[n-1]=='\r') line[n-1]='\0';
+        if(g_str_has_prefix(line,"IBUS_ADDRESS=")) {
+            if(address) goto malformed;
+            address=line+sizeof("IBUS_ADDRESS=")-1;
+        } else if(g_str_has_prefix(line,"IBUS_DAEMON_PID=")) {
+            char *end;const char *value=line+sizeof("IBUS_DAEMON_PID=")-1;
+            if(have_pid || !g_ascii_isdigit(*value)) goto malformed;
+            errno=0;daemon_pid=g_ascii_strtoll(value,&end,10);
+            if(errno || *end || daemon_pid<=0 || daemon_pid>G_MAXINT) goto malformed;
+            have_pid=TRUE;
+        }
+        line=next;
+    }
+    if(!address || !have_pid) goto malformed;
+    if(kill((pid_t)daemon_pid,0)) {
+        int saved=errno;
+        g_set_error_literal(error,G_IO_ERROR,g_io_error_from_errno(saved==ESRCH?ENOENT:saved),
+            "No accessible running IBus daemon matches the address file; restart IBus or log in again");
+        return NULL;
+    }
+    return validate_address(address,error);
+malformed:
+    g_set_error_literal(error,G_IO_ERROR,G_IO_ERROR_INVALID_DATA,"Invalid IBus address or daemon PID record");
+    return NULL;
 }
 
 /* Run the asynchronous GDBus constructor in a bounded startup loop. A timeout

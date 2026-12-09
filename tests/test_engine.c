@@ -2,14 +2,29 @@
 #define _POSIX_C_SOURCE 200809L
 #include "shizc.h"
 #include "dict_format.h"
+#include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
+/* Linker wrapping affects this test binary only. Normal checks use real time;
+   these controls make deadline/failure coverage independent of machine load. */
+int __real_clock_gettime(clockid_t clock_id, struct timespec *time);
+static unsigned clock_calls, clock_expire_after, clock_fail_after;
+int __wrap_clock_gettime(clockid_t clock_id, struct timespec *time) {
+    if (!clock_expire_after && !clock_fail_after)
+        return __real_clock_gettime(clock_id, time);
+    ++clock_calls;
+    if (clock_fail_after && clock_calls >= clock_fail_after) { errno = EIO; return -1; }
+    time->tv_sec = 123;
+    time->tv_nsec = clock_expire_after && clock_calls >= clock_expire_after ? 100000000L : 0;
+    return 0;
+}
 static unsigned checks;
 #define CHECK(x) do { ++checks; if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); exit(1); } } while (0)
 static uint32_t rng = 0xa3874a29;
@@ -64,6 +79,104 @@ static void corruption_tests(const char *path) {
     }
     close(fd); unlink(tmp); free(copy); free(original);
 }
+static void user_index_tests(const char *path) {
+    char error[256], user[] = "/tmp/shizc-user-index-XXXXXX";
+    int fd = mkstemp(user); CHECK(fd >= 0);
+    const char *entries = "ねこ\tZ-first\nねこ\tA-second\nねこ\tZ-first\n"
+                          "abc\tAlphabet\na\tLetter\nab\tPrefix\n"
+                          "あい\tLongKana\nあ\tShortKana\n";
+    write_all(fd, entries, strlen(entries)); CHECK(close(fd) == 0);
+    shizc_engine *e = shizc_engine_open(path, user, error, sizeof error); CHECK(e);
+    shizc_result *r = calloc(1, sizeof *r); CHECK(r);
+    CHECK(shizc_convert(e, "ねこ", r, error, sizeof error) == 0);
+    CHECK(!strcmp(r->items[0].text, "Z-first"));
+    CHECK(has(r, "A-second")); check_results(r, "ねこ");
+    const char *readings[] = {"a", "ab", "abc", "あ", "あい"};
+    const char *surfaces[] = {"Letter", "Prefix", "Alphabet", "ShortKana", "LongKana"};
+    for (size_t i = 0; i < sizeof readings / sizeof *readings; ++i) {
+        CHECK(shizc_convert(e, readings[i], r, error, sizeof error) == 0);
+        CHECK(has(r, surfaces[i])); check_results(r, readings[i]);
+    }
+    shizc_engine_close(e);
+    fd = open(user, O_WRONLY | O_TRUNC); CHECK(fd >= 0);
+    for (unsigned i = 0; i < 4096; ++i) write_all(fd, "あ\t亜\n", strlen("あ\t亜\n"));
+    CHECK(close(fd) == 0);
+    e = shizc_engine_open(path, user, error, sizeof error); CHECK(e);
+    char reading[301], expected[301];
+    for (size_t i = 0; i < 100; ++i) {
+        memcpy(reading + 3 * i, "あ", 3); memcpy(expected + 3 * i, "亜", 3);
+    }
+    reading[300] = expected[300] = 0;
+    /* Reimported duplicate words must not exhaust the lattice after 32 chars. */
+    CHECK(shizc_convert(e, reading, r, error, sizeof error) == 0);
+    CHECK(!strcmp(r->items[0].text, expected)); check_results(r, reading);
+    shizc_engine_close(e);
+    fd = open(user, O_WRONLY | O_APPEND); CHECK(fd >= 0);
+    write_all(fd, "あ\t亜\n", strlen("あ\t亜\n")); CHECK(close(fd) == 0);
+    CHECK(shizc_engine_open(path, user, error, sizeof error) == NULL);
+    CHECK(error[0]); CHECK(unlink(user) == 0); free(r);
+}
+static void deadline_tests(const char *path) {
+    char error[256];
+    shizc_engine *e = shizc_engine_open(path, NULL, error, sizeof error); CHECK(e);
+    shizc_result *r = calloc(1, sizeof *r); CHECK(r);
+    char reading[] = "あい";
+    clock_calls = 0; clock_expire_after = 2;
+    CHECK(shizc_convert(e, reading, r, error, sizeof error) == -1);
+    CHECK(r->count == 0); CHECK(strstr(error, "time limit") != NULL);
+    CHECK(!strcmp(reading, "あい"));
+    /* The exact first candidate is retained when only optional A* times out. */
+    clock_calls = 0; clock_expire_after = 3;
+    CHECK(shizc_convert(e, reading, r, error, sizeof error) == 0);
+    CHECK(!strcmp(r->items[0].text, "亜伊") && r->items[0].cost == 300);
+    CHECK(r->count == 2); CHECK(!error[0]); check_results(r, reading);
+    clock_calls = 0; clock_expire_after = 0; clock_fail_after = 1;
+    CHECK(shizc_convert(e, reading, r, error, sizeof error) == -1);
+    CHECK(r->count == 0); CHECK(strstr(error, "timer") != NULL);
+    clock_calls = 0; clock_fail_after = 2;
+    CHECK(shizc_convert(e, reading, r, error, sizeof error) == -1);
+    CHECK(r->count == 0); CHECK(error[0]);
+    clock_calls = 0; clock_fail_after = 3;
+    CHECK(shizc_convert(e, reading, r, error, sizeof error) == 0);
+    CHECK(!strcmp(r->items[0].text, "亜伊")); check_results(r, reading);
+    clock_calls = clock_expire_after = clock_fail_after = 0;
+    CHECK(shizc_convert(e, reading, r, error, sizeof error) == 0);
+    CHECK(r->count >= 4); CHECK(!strcmp(r->items[0].text, "亜伊"));
+    check_results(r, reading); free(r); shizc_engine_close(e);
+}
+static void branching_limit_test(void) {
+    /* A valid high-branching dictionary exercises the bounded failure path,
+       including a second conversion on the same engine after it aborts. */
+    enum { POS = 256, WORDOFF = SHZ_HEADER + SHZ_KEY_SIZE,
+           STROFF = WORDOFF + POS * SHZ_WORD_SIZE, MATOFF = (STROFF + 4 + 7) & ~7,
+           BYTES = MATOFF + 2 * POS * POS };
+    unsigned char *data = calloc(1, BYTES); CHECK(data);
+    memcpy(data, SHZ_MAGIC, 8); shz_p32(data + 8, 1); shz_p32(data + 12, SHZ_HEADER);
+    shz_p64(data + 16, BYTES); shz_p64(data + 24, SHZ_HEADER);
+    shz_p64(data + 32, WORDOFF); shz_p64(data + 40, STROFF); shz_p64(data + 48, 4);
+    shz_p64(data + 56, MATOFF); shz_p32(data + 64, 1); shz_p32(data + 68, POS);
+    shz_p32(data + 72, POS); shz_p32(data + 76, 1); shz_p64(data + 80, POS * POS);
+    shz_p32(data + SHZ_HEADER + 8, POS); shz_p16(data + SHZ_HEADER + 12, 1);
+    memcpy(data + STROFF, "a\0x\0", 4);
+    for (unsigned i = 0; i < POS; ++i) {
+        unsigned char *word = data + WORDOFF + i * SHZ_WORD_SIZE;
+        shz_p32(word, 2); shz_p32(word + 4, 100); shz_p16(word + 8, (uint16_t)i);
+        shz_p16(word + 10, (uint16_t)i); shz_p16(word + 12, 1);
+    }
+    uint64_t hash = shz_hash(SHZ_FNV_OFFSET, data, 88);
+    hash = shz_hash(hash, data + SHZ_HEADER, BYTES - SHZ_HEADER); shz_p64(data + 88, hash);
+    char path[] = "/tmp/shizc-branching-XXXXXX", error[256];
+    int fd = mkstemp(path); CHECK(fd >= 0); write_all(fd, data, BYTES);
+    CHECK(close(fd) == 0); free(data);
+    shizc_engine *e = shizc_engine_open(path, NULL, error, sizeof error); CHECK(e);
+    shizc_result *r = calloc(1, sizeof *r); CHECK(r);
+    char reading[701]; memset(reading, 'a', sizeof reading - 1); reading[sizeof reading - 1] = 0;
+    CHECK(shizc_convert(e, reading, r, error, sizeof error) == -1);
+    CHECK(r->count == 0); CHECK(strstr(error, "limit exceeded") != NULL);
+    CHECK(shizc_convert(e, "aa", r, error, sizeof error) == 0);
+    CHECK(!strcmp(r->items[0].text, "xx")); check_results(r, "aa");
+    free(r); shizc_engine_close(e); CHECK(unlink(path) == 0);
+}
 static void fixture_tests(const char *path) {
     char error[256]; shizc_engine *e = shizc_engine_open(path, NULL, error, sizeof error); CHECK(e);
     shizc_result *r = calloc(1, sizeof *r); CHECK(r);
@@ -98,7 +211,7 @@ static void fixture_tests(const char *path) {
     CHECK(shizc_engine_open(path, user, error, sizeof error) == NULL);
     unlink(user);
     CHECK(shizc_engine_open(path, user, error, sizeof error) == NULL);
-    free(r); shizc_engine_close(e); corruption_tests(path);
+    free(r); shizc_engine_close(e); corruption_tests(path); user_index_tests(path); deadline_tests(path);
 }
 int main(int argc, char **argv) {
     if (argc < 2) { fprintf(stderr, "usage: test_engine DICTIONARY.dat [FIXTURE.dat]\n"); return 2; }
@@ -123,5 +236,6 @@ int main(int argc, char **argv) {
     CHECK(shizc_convert(e, "x", NULL, error, sizeof error) == -1);
     free(r); shizc_engine_close(e);
     if (argc > 2) fixture_tests(argv[2]);
+    branching_limit_test();
     printf("engine: %u checks passed\n", checks); return 0;
 }

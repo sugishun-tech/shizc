@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 arch=$(dpkg --print-architecture)
 case "$arch" in amd64|arm64) ;; *) printf '%s\n' 'shizc supports Debian amd64/arm64 only' >&2; exit 1;; esac
-version=0.1.1
+version=0.1.2
 mkdir -p dist
 stage=$(mktemp -d "${TMPDIR:-/tmp}/shizc-package.XXXXXX")
 trap 'rm -rf "$stage"' EXIT HUP INT TERM

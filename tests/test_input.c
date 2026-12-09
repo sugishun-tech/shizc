@@ -51,14 +51,20 @@ int main(void) {
     assert(!strcmp(output,"ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜｦﾝ"));
     assert(shizc_katakana("ガギグゲゴザジズゼゾダヂヅデドバビブベボパピプペポ",output,sizeof(output),1)>=0);
     assert(!strcmp(output,"ｶﾞｷﾞｸﾞｹﾞｺﾞｻﾞｼﾞｽﾞｾﾞｿﾞﾀﾞﾁﾞﾂﾞﾃﾞﾄﾞﾊﾞﾋﾞﾌﾞﾍﾞﾎﾞﾊﾟﾋﾟﾌﾟﾍﾟﾎﾟ"));
+    assert(shizc_katakana("ヷヸヹヺＡＢＣ１２３！　",output,sizeof(output),1)>=0);
+    assert(!strcmp(output,"ﾜﾞｲﾞｴﾞｦﾞABC123! "));
     assert(shizc_hiragana("カタカナ・ヴァ",output,sizeof(output))>=0);
     assert(!strcmp(output,"かたかな・ゔぁ"));
     assert(shizc_latin("ABC-123 xyz!",output,sizeof(output),0)>=0);
     assert(!strcmp(output,"ABC-123 xyz!"));
     assert(shizc_latin("ABC-123 xyz!",output,sizeof(output),1)>=0);
     assert(!strcmp(output,"ＡＢＣ－１２３　ｘｙｚ！"));
+    assert(shizc_latin("ＡＢＣ－１２３　ｘｙｚ！",output,sizeof(output),0)>=0);
+    assert(!strcmp(output,"ABC-123 xyz!"));
     assert(shizc_latin("きょう",output,sizeof(output),0)>=0);
     assert(!strcmp(output,"kyou"));
+    assert(shizc_latin("ヵヶゕゖ",output,sizeof(output),0)>=0);
+    assert(!strcmp(output,"xkaxkexkaxke"));
     assert(shizc_utf8_valid("日本語",9));
     assert(shizc_utf8_valid("\xf0\x9f\x98\x80",4));
     static const struct {unsigned char bytes[5];size_t length;} bad[]={
@@ -70,6 +76,8 @@ int main(void) {
         assert(!shizc_utf8_valid((const char*)bad[i].bytes,bad[i].length));
         assert(shizc_romaji((const char*)bad[i].bytes,output,sizeof(output),1)<0);
         assert(shizc_katakana((const char*)bad[i].bytes,output,sizeof(output),1)<0);
+        assert(shizc_hiragana((const char*)bad[i].bytes,output,sizeof(output))<0);
+        assert(shizc_latin((const char*)bad[i].bytes,output,sizeof(output),0)<0);
     }
     char tiny[4]="OLD";
     assert(shizc_romaji("ka",tiny,3,1)<0 && !strcmp(tiny,"OLD"));
@@ -92,15 +100,26 @@ int main(void) {
         for(size_t i=0;i<n;++i) raw[i]=(char)(1+random32()%255);
         raw[n]=0;
         struct {char buffer[256];unsigned char guard[16];} guarded;
-        memset(&guarded,0xa5,sizeof(guarded));
         size_t capacity=1+random32()%256;
-        int result=shizc_romaji(raw,guarded.buffer,capacity,(int)(trial&1u));
-        if(result>=0) {
-            assert(shizc_utf8_valid(raw,n));assert((size_t)result<capacity);
-            assert(guarded.buffer[result]==0);assert(shizc_utf8_valid(guarded.buffer,(size_t)result));
+        for(unsigned transform=0;transform<4;++transform) {
+            memset(&guarded,0xa5,sizeof(guarded));
+            int result;
+            if(transform==0) result=shizc_romaji(raw,guarded.buffer,capacity,(int)(trial&1u));
+            else if(transform==1) result=shizc_katakana(raw,guarded.buffer,capacity,(int)(trial&1u));
+            else if(transform==2) result=shizc_hiragana(raw,guarded.buffer,capacity);
+            else result=shizc_latin(raw,guarded.buffer,capacity,(int)(trial&1u));
+            if(result>=0) {
+                assert(shizc_utf8_valid(raw,n));assert((size_t)result<capacity);
+                assert(guarded.buffer[result]==0);assert(shizc_utf8_valid(guarded.buffer,(size_t)result));
+            } else {
+                for(size_t k=0;k<sizeof(guarded.buffer);++k)
+                    assert((unsigned char)guarded.buffer[k]==0xa5);
+            }
+            for(size_t k=capacity;k<sizeof(guarded.buffer);++k)
+                assert((unsigned char)guarded.buffer[k]==0xa5);
+            for(size_t k=0;k<sizeof(guarded.guard);++k) assert(guarded.guard[k]==0xa5);
         }
-        for(size_t k=0;k<sizeof(guarded.guard);++k) assert(guarded.guard[k]==0xa5);
     }
-    puts("input: romaji, kana widths, UTF-8 rejection, boundaries, 50000 fuzz cases passed");
+    puts("input: romaji, kana/Latin widths, UTF-8 rejection, boundaries, 200000 transform fuzz cases passed");
     return 0;
 }

@@ -1,0 +1,56 @@
+NORMAL BUILD
+
+dictc: 8 keys, 9 entries, 3 POS, 482 bytes; 0 spelling-correction entries excluded
+dictc: 744003 keys, 1217397 entries, 2672 POS, 75838344 bytes; 60 spelling-correction entries excluded
+dictc: 424 checks passed
+IBus address: 37 cases passed (bounded discovery, FIFO rejection and PID checks under seccomp)
+cli: 109 checks passed
+input: romaji, kana/Latin widths, UTF-8 rejection, boundaries, 200000 transform fuzz cases passed
+session: Mozc Shift/Caps, mixed ASCII/kana editing, candidates, limits, 25000 state transitions passed
+engine: 110737 checks passed
+NOTE host denies AF_UNIX socket() before shizc; local IPC tested using socketpair().
+PASS IPv4/IPv6/packet/netlink denied; local IPC permitted
+SKIP AF_UNIX socket() permitted at startup
+PASS strict mode creates no sockets
+PASS exec/fork/io_uring/ptrace and privilege changes denied
+PASS dictionary reads allowed, new file writes denied
+PASS IBus daemon liveness probes allowed, real signals denied
+PASS inherited IPv4 socket rejected
+PASS inherited IPv6 stdin socket rejected
+PASS sealed IPC remains functional, new connections denied
+PASS existing worker receives sealed filter with TSYNC
+PASS invalid API arguments rejected
+PASS x32 ABI bypass killed
+sandbox: 11 passed, 1 skipped
+IBus startup: Hello, production RequestName/RegisterComponent, CreateEngine, conversion/commit, remote closure, duplicate-name, registration-error and 5-second stalled-auth timeout cases passed
+GLib/GIO authenticated local D-Bus send/receive/flush/close succeeded under sealed sandbox.
+IBus stress: 1250 commits, 1.352 seconds, RSS before=79392 KiB after=79808 KiB
+IBus peer: actual methods/signals, 5984 preedits, 1257 commits, 754 lookups, Shift/Caps/password/focus/stress passed under sealed sandbox
+
+ASAN + UBSAN (detect_leaks=0)
+
+dictc: 424 checks passed
+IBus address: 37 cases passed (bounded discovery, FIFO rejection and PID checks under seccomp)
+cli: 109 checks passed
+input: romaji, kana/Latin widths, UTF-8 rejection, boundaries, 200000 transform fuzz cases passed
+session: Mozc Shift/Caps, mixed ASCII/kana editing, candidates, limits, 25000 state transitions passed
+engine: 110737 checks passed
+NOTE host denies AF_UNIX socket() before shizc; local IPC tested using socketpair().
+PASS IPv4/IPv6/packet/netlink denied; local IPC permitted
+SKIP AF_UNIX socket() permitted at startup
+PASS strict mode creates no sockets
+PASS exec/fork/io_uring/ptrace and privilege changes denied
+PASS dictionary reads allowed, new file writes denied
+PASS IBus daemon liveness probes allowed, real signals denied
+PASS inherited IPv4 socket rejected
+PASS inherited IPv6 stdin socket rejected
+PASS sealed IPC remains functional, new connections denied
+PASS existing worker receives sealed filter with TSYNC
+PASS invalid API arguments rejected
+PASS x32 ABI bypass killed
+sandbox: 11 passed, 1 skipped
+IBus startup: Hello, production RequestName/RegisterComponent, CreateEngine, conversion/commit, remote closure, duplicate-name, registration-error and 5-second stalled-auth timeout cases passed
+GLib/GIO authenticated local D-Bus send/receive/flush/close succeeded under sealed sandbox.
+IBus ASan live allocations: before=453 KiB after=453 KiB (RSS includes quarantine)
+IBus stress: 1250 commits, 4.606 seconds, RSS before=101096 KiB after=566476 KiB
+IBus peer: actual methods/signals, 5984 preedits, 1257 commits, 754 lookups, Shift/Caps/password/focus/stress passed under sealed sandbox

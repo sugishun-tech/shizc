@@ -1,4 +1,4 @@
-# shizc 0.1.1 implementation
+# shizc 0.1.2 implementation
 
 ## Scope
 
@@ -46,9 +46,12 @@ checks accidental corruption, not cryptographic authenticity. The dictionary
 must remain immutable while mapped; a malicious concurrent truncation can
 cause SIGBUS. Install it root-owned rather than edit the mapped file in place.
 
-Lookup progressively narrows a sorted key interval by reading bytes. The
-lattice reuses work buffers and caches the best predecessor by right POS and
-left POS. There is no candidate search on ordinary keystrokes. No build uses
+Lookup starts with a first-byte index and progressively narrows a sorted key
+interval. User entries are deduplicated and indexed too, retaining file order
+for equally scored entries with the same reading. The lattice reuses work
+buffers and caches the best predecessor by right POS and left POS; only touched
+POS cache entries are cleared between boundaries. There is no candidate search
+on ordinary keystrokes. No build uses
 `-march=native`, so amd64 packages do not assume the build machine's CPU.
 Benchmark numbers describe this implementation in the measured environment;
 they are not evidence of being faster than Mozc.
@@ -68,6 +71,20 @@ composition. Lattice/search work is bounded so hostile or unusually ambiguous
 input cannot allocate memory without limit. Alternative search may end before
 32 candidates; the best Viterbi path and unchanged reading remain available
 when the conversion succeeds.
+
+A cooperative 50 ms monotonic-clock budget covers lattice construction and
+alternative search, in addition to node/transition/search-state limits.
+The clock is checked in batches. A lattice timeout fails while the session
+keeps its preedit; an alternative-search timeout retains the already computed
+best candidate and candidates found so far. This does not provide a hard
+real-time bound on scheduler delays, page faults or kernel I/O.
+
+Composition records per-byte literal ASCII spans to reproduce Mozc's default
+Shift-to-ASCII behavior without committing an existing Japanese prefix.
+IBus distinguishes a Shift tap from a Shift+character chord and propagates
+CapsLock. UI objects are retained only for the current context; unchanged
+preedit/candidate/auxiliary UI is not republished on every event. Focus loss
+and password/PIN transitions clear the session and its UI caches.
 
 ## Removed functionality
 
@@ -89,7 +106,7 @@ eliminated or that the desktop itself cannot communicate.
 
 `make check` runs input, session, engine, sandbox, and startup/integration tests.
 `make check-sanitize` builds separate ASan/UBSan executables.
-`make check-integration` exercises real libibus address/PID discovery, GLib/GIO,
+`make check-integration` exercises bounded IBus address/PID discovery, GLib/GIO,
 IBus registration/factory protocols, and input/commit signals.
 `make check-desktop` is an optional isolated real-daemon test when local Unix
 sockets, ibus-daemon and dbus-run-session are available. It does not need a display

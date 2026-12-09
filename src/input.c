@@ -90,14 +90,15 @@ static int vowel_or_y(unsigned char c) {
 int shizc_romaji(const char *input, char *output, size_t capacity, int finalize) {
     if (!input || !output || capacity == 0) return -1;
     size_t n = bounded_length(input, SHIZC_MAX_INPUT);
-    if (n >= SHIZC_MAX_INPUT || !shizc_utf8_valid(input, n)) return -1;
-    char buffer[SHIZC_MAX_OUTPUT] = {0};
+    if (n >= SHIZC_MAX_INPUT) return -1;
+    char buffer[SHIZC_MAX_OUTPUT];buffer[0]='\0';
     size_t used = 0;
     for (size_t i = 0; i < n;) {
         unsigned char c = lower_ascii((unsigned char)input[i]);
         if (c >= 0x80) {
             uint32_t cp;
             size_t bytes = shizc_utf8_decode(input + i, n - i, &cp);
+            if (!bytes) return -1;
             if (append(buffer, sizeof(buffer), &used, input + i, bytes)) return -1;
             i += bytes;
             continue;
@@ -162,10 +163,12 @@ static const uint16_t half_kana[86][2] = {
 int shizc_katakana(const char *input, char *output, size_t capacity, int halfwidth) {
     if (!input || !output || !capacity) return -1;
     size_t n = bounded_length(input, SHIZC_MAX_OUTPUT);
-    if (n >= SHIZC_MAX_OUTPUT || !shizc_utf8_valid(input, n)) return -1;
-    char buffer[SHIZC_MAX_OUTPUT] = {0}; size_t used = 0;
+    if (n >= SHIZC_MAX_OUTPUT) return -1;
+    char buffer[SHIZC_MAX_OUTPUT];buffer[0]='\0';size_t used=0;
     for (size_t i = 0; i < n;) {
-        uint32_t cp; size_t bytes = shizc_utf8_decode(input+i, n-i, &cp); i += bytes;
+        uint32_t cp; size_t bytes = shizc_utf8_decode(input+i, n-i, &cp);
+        if (!bytes) return -1;
+        i += bytes;
         if ((cp >= 0x3041 && cp <= 0x3096) || cp == 0x309d || cp == 0x309e) cp += 0x60;
         if (halfwidth && cp >= 0x30a1 && cp <= 0x30f6) {
             const uint16_t *p = half_kana[cp - 0x30a1];
@@ -174,7 +177,16 @@ int shizc_katakana(const char *input, char *output, size_t capacity, int halfwid
             continue;
         }
         if (halfwidth) {
+            /* Voiced archaic katakana have no single half-width scalar. */
+            if(cp>=0x30f7 && cp<=0x30fa) {
+                static const uint16_t archaic[]={0xff9c,0xff72,0xff74,0xff66};
+                if(append_cp(buffer,sizeof(buffer),&used,archaic[cp-0x30f7]) ||
+                   append_cp(buffer,sizeof(buffer),&used,0xff9e)) return -1;
+                continue;
+            }
+            if(cp>=0xff01 && cp<=0xff5e) cp-=0xfee0;
             switch (cp) {
+                case 0x3000: cp=0x20; break;
                 case 0x3002: cp=0xff61; break; case 0x300c: cp=0xff62; break;
                 case 0x300d: cp=0xff63; break; case 0x3001: cp=0xff64; break;
                 case 0x30fb: cp=0xff65; break; case 0x30fc: cp=0xff70; break;
@@ -192,10 +204,12 @@ int shizc_katakana(const char *input, char *output, size_t capacity, int halfwid
 int shizc_hiragana(const char *input, char *output, size_t capacity) {
     if (!input || !output || !capacity) return -1;
     size_t n = bounded_length(input, SHIZC_MAX_OUTPUT);
-    if (n >= SHIZC_MAX_OUTPUT || !shizc_utf8_valid(input, n)) return -1;
-    char buffer[SHIZC_MAX_OUTPUT] = {0}; size_t used = 0;
+    if (n >= SHIZC_MAX_OUTPUT) return -1;
+    char buffer[SHIZC_MAX_OUTPUT];buffer[0]='\0';size_t used=0;
     for (size_t i=0; i<n;) {
-        uint32_t cp; size_t bytes=shizc_utf8_decode(input+i,n-i,&cp); i+=bytes;
+        uint32_t cp; size_t bytes=shizc_utf8_decode(input+i,n-i,&cp);
+        if(!bytes) return -1;
+        i+=bytes;
         if ((cp>=0x30a1 && cp<=0x30f6) || cp==0x30fd || cp==0x30fe) cp-=0x60;
         if (append_cp(buffer,sizeof(buffer),&used,cp)) return -1;
     }
@@ -209,12 +223,16 @@ int shizc_latin(const char *input, char *output, size_t capacity, int fullwidth)
     int hn = shizc_hiragana(input,hira,sizeof(hira));
     if (hn<0) return -1;
     size_t n=(size_t)hn, used=0;
-    char buffer[SHIZC_MAX_OUTPUT]={0};
+    char buffer[SHIZC_MAX_OUTPUT];buffer[0]='\0';
     for (size_t i=0;i<n;) {
         const struct reverse_rule *best=NULL;
-        for (size_t k=0;k<sizeof(reverse_rules)/sizeof(reverse_rules[0]);++k) {
-            const struct reverse_rule *r=&reverse_rules[k];
-            if (r->length<=n-i && !memcmp(hira+i,r->key,r->length)) { best=r; break; }
+        /* All reverse rules start with U+30xx (UTF-8 E3). Avoid scanning the
+         * table for raw Latin keystrokes, numbers, emoji and full-width Latin. */
+        if((unsigned char)hira[i]==0xe3) {
+            for (size_t k=0;k<sizeof(reverse_rules)/sizeof(reverse_rules[0]);++k) {
+                const struct reverse_rule *r=&reverse_rules[k];
+                if (r->length<=n-i && !memcmp(hira+i,r->key,r->length)) { best=r; break; }
+            }
         }
         if (best) {
             for (const unsigned char *p=(const unsigned char*)best->value;*p;++p) {
@@ -225,6 +243,8 @@ int shizc_latin(const char *input, char *output, size_t capacity, int fullwidth)
             i+=best->consume;
         } else {
             uint32_t cp; size_t bytes=shizc_utf8_decode(hira+i,n-i,&cp); i+=bytes;
+            if(cp==0x3000) cp=0x20;
+            else if(cp>=0xff01 && cp<=0xff5e) cp-=0xfee0;
             if (fullwidth) cp=cp==0x20?0x3000:(cp>=0x21 && cp<=0x7e?cp+0xfee0:cp);
             if (append_cp(buffer,sizeof(buffer),&used,cp)) return -1;
         }

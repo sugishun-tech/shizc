@@ -1,3 +1,10 @@
+shizc 0.1.1 -> 0.1.2 paired benchmark, 2026-12-10 JST
+Debian 13 amd64, GCC 14.2.0, -O3 + LTO, same host and benchmark source.
+Three alternating old/new runs; conversion=12 cases x 1000, typing=232000 keys per run.
+Candidate count/length checksum is not a full output hash.
+Internal function timings exclude graphical IBus/compositor latency. Not a Mozc benchmark.
+
+0.1.1 conversion run 1
 にほんご	日本語
 きょうはいいてんきです	今日はいい天気です
 わたしはぷろぐらまーです	私はプログラマーです
@@ -10,5 +17,109 @@
 おつかれさまでした	お疲れ様でした
 きかいがくしゅうとじんこうちのう	機械学習と人工知能
 このぷろぐらむはつうしんしません	このプログラムは通信しません
-samples=1200 startup_ms=143.427 mean_ms=0.089301 p50_ms=0.081252 p95_ms=0.129726 p99_ms=0.223297 max_ms=2.152638 checksum=66900
-peak_rss_kib=75172
+samples=12000 startup_ms=222.438 mean_ms=0.090463 p50_ms=0.082173 p95_ms=0.146661 p99_ms=0.250697 max_ms=9.571870 checksum=669000
+
+0.1.1 conversion run 2
+にほんご	日本語
+きょうはいいてんきです	今日はいい天気です
+わたしはぷろぐらまーです	私はプログラマーです
+とうきょうとっきょきょかきょく	東京特許許可局
+あしたかいぎがあります	明日会議があります
+へんかんそくどをけんしょうする	変換速度を検証する
+でんしけいさんき	電子計算機
+すもももももももものうち	李もも桃もものうち
+ありがとう	ありがとう
+おつかれさまでした	お疲れ様でした
+きかいがくしゅうとじんこうちのう	機械学習と人工知能
+このぷろぐらむはつうしんしません	このプログラムは通信しません
+samples=12000 startup_ms=140.655 mean_ms=0.090426 p50_ms=0.083315 p95_ms=0.152880 p99_ms=0.240522 max_ms=1.610258 checksum=669000
+
+0.1.1 conversion run 3
+にほんご	日本語
+きょうはいいてんきです	今日はいい天気です
+わたしはぷろぐらまーです	私はプログラマーです
+とうきょうとっきょきょかきょく	東京特許許可局
+あしたかいぎがあります	明日会議があります
+へんかんそくどをけんしょうする	変換速度を検証する
+でんしけいさんき	電子計算機
+すもももももももものうち	李もも桃もものうち
+ありがとう	ありがとう
+おつかれさまでした	お疲れ様でした
+きかいがくしゅうとじんこうちのう	機械学習と人工知能
+このぷろぐらむはつうしんしません	このプログラムは通信しません
+samples=12000 startup_ms=138.091 mean_ms=0.090260 p50_ms=0.082344 p95_ms=0.139881 p99_ms=0.223877 max_ms=5.122363 checksum=669000
+
+0.1.1 input run 1
+full_width_ascii_512_bytes_us=464.482
+romaji_512_bytes_us=5.198
+typing_us_per_key=3.997 events=232000 checksum=31134000
+
+0.1.1 input run 2
+full_width_ascii_512_bytes_us=442.434
+romaji_512_bytes_us=4.910
+typing_us_per_key=4.226 events=232000 checksum=31134000
+
+0.1.1 input run 3
+full_width_ascii_512_bytes_us=424.951
+romaji_512_bytes_us=4.839
+typing_us_per_key=4.004 events=232000 checksum=31134000
+
+0.1.2 conversion run 1
+にほんご	日本語
+きょうはいいてんきです	今日はいい天気です
+わたしはぷろぐらまーです	私はプログラマーです
+とうきょうとっきょきょかきょく	東京特許許可局
+あしたかいぎがあります	明日会議があります
+へんかんそくどをけんしょうする	変換速度を検証する
+でんしけいさんき	電子計算機
+すもももももももものうち	李もも桃もものうち
+ありがとう	ありがとう
+おつかれさまでした	お疲れ様でした
+きかいがくしゅうとじんこうちのう	機械学習と人工知能
+このぷろぐらむはつうしんしません	このプログラムは通信しません
+samples=12000 startup_ms=166.686 mean_ms=0.067448 p50_ms=0.062684 p95_ms=0.108914 p99_ms=0.163336 max_ms=1.516648 checksum=669000
+
+0.1.2 conversion run 2
+にほんご	日本語
+きょうはいいてんきです	今日はいい天気です
+わたしはぷろぐらまーです	私はプログラマーです
+とうきょうとっきょきょかきょく	東京特許許可局
+あしたかいぎがあります	明日会議があります
+へんかんそくどをけんしょうする	変換速度を検証する
+でんしけいさんき	電子計算機
+すもももももももものうち	李もも桃もものうち
+ありがとう	ありがとう
+おつかれさまでした	お疲れ様でした
+きかいがくしゅうとじんこうちのう	機械学習と人工知能
+このぷろぐらむはつうしんしません	このプログラムは通信しません
+samples=12000 startup_ms=166.477 mean_ms=0.074036 p50_ms=0.063606 p95_ms=0.128193 p99_ms=0.254053 max_ms=2.174168 checksum=669000
+
+0.1.2 conversion run 3
+にほんご	日本語
+きょうはいいてんきです	今日はいい天気です
+わたしはぷろぐらまーです	私はプログラマーです
+とうきょうとっきょきょかきょく	東京特許許可局
+あしたかいぎがあります	明日会議があります
+へんかんそくどをけんしょうする	変換速度を検証する
+でんしけいさんき	電子計算機
+すもももももももものうち	李もも桃もものうち
+ありがとう	ありがとう
+おつかれさまでした	お疲れ様でした
+きかいがくしゅうとじんこうちのう	機械学習と人工知能
+このぷろぐらむはつうしんしません	このプログラムは通信しません
+samples=12000 startup_ms=143.489 mean_ms=0.067085 p50_ms=0.062354 p95_ms=0.109625 p99_ms=0.164569 max_ms=1.395264 checksum=669000
+
+0.1.2 input run 1
+full_width_ascii_512_bytes_us=4.770
+romaji_512_bytes_us=4.112
+typing_us_per_key=1.430 events=232000 checksum=31134000
+
+0.1.2 input run 2
+full_width_ascii_512_bytes_us=4.780
+romaji_512_bytes_us=3.913
+typing_us_per_key=1.468 events=232000 checksum=31134000
+
+0.1.2 input run 3
+full_width_ascii_512_bytes_us=5.244
+romaji_512_bytes_us=4.723
+typing_us_per_key=1.555 events=232000 checksum=31134000

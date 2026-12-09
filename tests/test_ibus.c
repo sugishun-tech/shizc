@@ -18,6 +18,20 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <unistd.h>
+
+#if defined(__SANITIZE_ADDRESS__)
+#define SHIZC_TEST_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define SHIZC_TEST_ASAN 1
+#endif
+#endif
+#ifdef SHIZC_TEST_ASAN
+/* ASan intentionally retains freed allocations in its quarantine. RSS is not
+ * a leak metric in that build; measure live allocations with its public ABI. */
+extern size_t __sanitizer_get_current_allocated_bytes(void);
+#endif
 
 #define ENGINE_PATH "/org/freedesktop/IBus/Engine/ShizcTest"
 #define ENGINE_IFACE "org.freedesktop.IBus.Engine"
@@ -27,7 +41,7 @@ static GMainLoop *loop;
 static GVariant *reply;
 static GError *call_error;
 static gboolean timed_out;
-static unsigned commits,preedits,lookups;
+static unsigned commits,preedits,lookups,signals;
 static char last_commit[SHIZC_MAX_OUTPUT],last_preedit[SHIZC_MAX_OUTPUT];
 static char lookup_selected[SHIZC_MAX_OUTPUT],lookup_page_first[SHIZC_MAX_OUTPUT];
 static guint focus_mode,lookup_count,lookup_cursor;
@@ -37,6 +51,7 @@ static void signal_received(GDBusConnection *connection,const gchar *sender,
  const gchar *path,const gchar *interface,const gchar *name,
  GVariant *parameters,gpointer unused) {
     (void)connection;(void)sender;(void)path;(void)interface;(void)unused;
+    ++signals;
     GVariant *variant=NULL;
     if(!strcmp(name,"CommitText")) {
         g_variant_get(parameters,"(v)",&variant);
@@ -111,6 +126,22 @@ static void content_type(guint purpose,guint hints) {
 }
 static void type(const char *text) {
     for(const unsigned char *p=(const unsigned char*)text;*p;++p) assert(key(*p,0));
+}
+static void shifted(const char *text) {
+    assert(!key(IBUS_KEY_Shift_L,0));
+    for(const unsigned char *p=(const unsigned char*)text;*p;++p) {
+        assert(key(*p,IBUS_SHIFT_MASK));
+        assert(!key(*p,IBUS_SHIFT_MASK|IBUS_RELEASE_MASK));
+    }
+    assert(!key(IBUS_KEY_Shift_L,IBUS_SHIFT_MASK|IBUS_RELEASE_MASK));
+}
+static size_t resident_kib(void) {
+    FILE *f=fopen("/proc/self/statm","r");
+    if(!f) return 0;
+    unsigned long pages=0,resident=0;
+    int fields=fscanf(f,"%lu %lu",&pages,&resident);
+    fclose(f);
+    return fields==2?(size_t)resident*(size_t)sysconf(_SC_PAGESIZE)/1024u:0;
 }
 int main(int argc,char **argv) {
     if(argc!=2) {fputs("test_ibus DICTIONARY\n",stderr);return 2;}
@@ -188,11 +219,98 @@ int main(int argc,char **argv) {
     empty_method("Enable");empty_method("FocusIn");
     assert(key(0x010030abu,0));assert(!strcmp(last_preedit,"か"));
     assert(key(IBUS_KEY_Return,0));assert(commits==4 && !strcmp(last_commit,"か"));
+    /* Mozc's default temporary ASCII mode, including physical modifier events. */
+    shifted("G");type("oogle");assert(!strcmp(last_preedit,"Google"));
+    assert(commits==4);
+    assert(!key(IBUS_KEY_Shift_R,0));
+    assert(key(IBUS_KEY_Shift_R,IBUS_SHIFT_MASK|IBUS_RELEASE_MASK));
+    type("ka");assert(!strcmp(last_preedit,"Googleか"));
+    assert(commits==4);assert(key(IBUS_KEY_Return,0));
+    assert(commits==5 && !strcmp(last_commit,"Googleか"));
+    type("kana");shifted("ABC");type("ka");
+    assert(!strcmp(last_preedit,"かなABCか") && commits==5);
+    assert(key(IBUS_KEY_Return,0));assert(commits==6);
+    /* A shortcut chord is not a bare Shift tap, even if modifiers release
+     * before Shift. Stray releases after focus changes must not switch modes. */
+    shifted("A");
+    assert(!key(IBUS_KEY_Shift_L,0));
+    assert(!key(IBUS_KEY_Control_L,IBUS_SHIFT_MASK));
+    assert(!key(IBUS_KEY_Control_L,IBUS_SHIFT_MASK|IBUS_CONTROL_MASK|IBUS_RELEASE_MASK));
+    assert(!key(IBUS_KEY_Shift_L,IBUS_SHIFT_MASK|IBUS_RELEASE_MASK));
+    type("bc");assert(!strcmp(last_preedit,"Abc"));
+    empty_method("Reset");
+    assert(key('A',IBUS_LOCK_MASK));assert(!strcmp(last_preedit,"あ"));
+    empty_method("Reset");
+    assert(key('a',IBUS_LOCK_MASK|IBUS_SHIFT_MASK));assert(!strcmp(last_preedit,"a"));
+    assert(key('b',IBUS_LOCK_MASK|IBUS_SHIFT_MASK));assert(!strcmp(last_preedit,"ab"));
+    assert(key('K',IBUS_LOCK_MASK));assert(key('A',IBUS_LOCK_MASK));
+    assert(!strcmp(last_preedit,"abか"));
+    empty_method("Reset");
+    /* Toggle still works with CapsLock and a Shift-only gesture never commits. */
+    assert(key(IBUS_KEY_Zenkaku_Hankaku,IBUS_LOCK_MASK));assert(!key('A',IBUS_LOCK_MASK));
+    assert(key(IBUS_KEY_Zenkaku_Hankaku,IBUS_LOCK_MASK));
+    shifted("A");
+    assert(!key(IBUS_KEY_Shift_L,0));
+    empty_method("FocusOut");empty_method("FocusIn");
+    shifted("B");
+    assert(!key(IBUS_KEY_Shift_R,IBUS_SHIFT_MASK|IBUS_RELEASE_MASK));
+    type("ka");assert(!strcmp(last_preedit,"Bka"));
+    empty_method("Reset");
+    /* A cached preedit must be republished after focus, and a commit followed
+     * by an identical preedit must not leave the client display empty. */
+    type("a");assert(key(IBUS_KEY_F6,0));
+    unsigned prior_preedits=preedits,prior_commits=commits;
+    type("a");assert(commits==prior_commits+1 && !strcmp(last_commit,"あ"));
+    assert(preedits>prior_preedits && preedit_visible && !strcmp(last_preedit,"あ"));
+    empty_method("Reset");
+    type("ka");assert(key(IBUS_KEY_Home,0));
+    unsigned before_idle=signals;
+    for(unsigned i=0;i<32;++i) {
+        assert(key(IBUS_KEY_Home,0));empty_method("PageDown");
+    }
+    assert(signals==before_idle); /* no redundant redraw IPC for unchanged UI */
+    empty_method("Reset");
+    /* Sustained real D-Bus dispatch catches lifetime errors and leaks in UI
+     * objects. It is still not a graphical compositor/physical-keyboard test. */
+    size_t rss_before=resident_kib();
+#ifdef SHIZC_TEST_ASAN
+    size_t live_before=__sanitizer_get_current_allocated_bytes()/1024u;
+#endif
+    gint64 started=g_get_monotonic_time();
+    unsigned stress_commits=commits;
+    for(unsigned i=0;i<1000;++i) {
+        type("ka");assert(key(IBUS_KEY_Return,0));assert(!strcmp(last_commit,"か"));
+        if(i%4==0) {
+            type("nihongo");assert(key(IBUS_KEY_space,0));
+            assert(key(IBUS_KEY_Down,0));assert(key(IBUS_KEY_Up,0));
+            assert(key(IBUS_KEY_Return,0));assert(!strcmp(last_commit,"日本語"));
+        }
+        if(i%20==0) {
+            type("a");content_type(IBUS_INPUT_PURPOSE_PASSWORD,0);
+            assert(!preedit_visible && !key('b',0));
+            content_type(IBUS_INPUT_PURPOSE_FREE_FORM,0);
+            empty_method("FocusOut");empty_method("FocusIn");
+        }
+    }
+    assert(commits==stress_commits+1250);
+    size_t rss_after=resident_kib();
+    /* Allow GLib allocator/thread bookkeeping; leaked per-key tables or text
+     * must not grow without bound across this bounded event workload. */
+#ifdef SHIZC_TEST_ASAN
+    size_t live_after=__sanitizer_get_current_allocated_bytes()/1024u;
+    assert(live_after<=live_before+16384u);
+    printf("IBus ASan live allocations: before=%zu KiB after=%zu KiB (RSS includes quarantine)\n",
+           live_before,live_after);
+#else
+    assert(!rss_before || !rss_after || rss_after<=rss_before+16384u);
+#endif
+    printf("IBus stress: 1250 commits, %.3f seconds, RSS before=%zu KiB after=%zu KiB\n",
+           (g_get_monotonic_time()-started)/1e6,rss_before,rss_after);
     g_object_unref(engine);
     g_dbus_connection_signal_unsubscribe(client,subscription);
     assert(g_dbus_connection_close_sync(client,NULL,&error));assert(!error);
     g_object_unref(client);g_object_unref(server);g_object_unref(stream);g_object_unref(socket);
     g_main_loop_unref(loop);shizc_ibus_use_engine(NULL);shizc_engine_close(dictionary);
-    printf("IBus peer: actual methods/signals, %u preedits, %u commits, %u lookups, password/focus/modifiers passed under sealed sandbox\n",preedits,commits,lookups);
+    printf("IBus peer: actual methods/signals, %u preedits, %u commits, %u lookups, Shift/Caps/password/focus/stress passed under sealed sandbox\n",preedits,commits,lookups);
     return 0;
 }

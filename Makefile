@@ -19,7 +19,7 @@ override LDFLAGS += -flto
 endif
 IBUS_CFLAGS = $(shell $(PKG_CONFIG) --cflags ibus-1.0 2>/dev/null)
 IBUS_LIBS = $(shell $(PKG_CONFIG) --libs ibus-1.0 2>/dev/null)
-CONFIG_TARGETS := shizc ibus-engine-shizc dictc test_input test_session test_engine test_sandbox test_cli test_dictc bench test_gio_sandbox test_ibus test_ibus_address test_startup test_real_ibus
+CONFIG_TARGETS := shizc ibus-engine-shizc dictc test_input test_session test_engine test_sandbox test_cli test_dictc bench bench_input test_gio_sandbox test_ibus test_ibus_address test_startup test_real_ibus
 $(addprefix $(BUILD)/,$(CONFIG_TARGETS)): $(BUILD)/build.config
 CORE := $(BUILD)/engine.o $(BUILD)/input.o
 RUNTIME := $(CORE) $(BUILD)/sandbox.o
@@ -69,13 +69,16 @@ $(BUILD)/test_dictc: tests/test_dictc.c | $(BUILD)
 $(BUILD)/test_cli: tests/test_cli.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c,$^) $(LDFLAGS) -o $@
 $(BUILD)/test_engine: tests/test_engine.c $(CORE) | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c %.o,$^) $(LDFLAGS) -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c %.o,$^) $(LDFLAGS) -Wl,--wrap=clock_gettime -o $@
 $(BUILD)/test_sandbox: tests/test_sandbox.c $(BUILD)/sandbox.o | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread $(filter %.c %.o,$^) $(LDFLAGS) -o $@
 $(BUILD)/bench: tools/bench.c $(RUNTIME) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c %.o,$^) $(LDFLAGS) -o $@
-benchmark: $(BUILD)/bench $(BUILD)/shizc.dat
-	$(BUILD)/bench $(BUILD)/shizc.dat 100
+$(BUILD)/bench_input: tools/bench_input.c $(BUILD)/session.o $(CORE) | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c %.o,$^) $(LDFLAGS) -o $@
+benchmark: $(BUILD)/bench $(BUILD)/bench_input $(BUILD)/shizc.dat
+	$(BUILD)/bench $(BUILD)/shizc.dat 1000
+	$(BUILD)/bench_input
 $(BUILD)/fixture.dat: $(BUILD)/dictc tests/fixtures/connection.txt tests/fixtures/dictionary.txt
 	$(BUILD)/dictc $@ tests/fixtures/connection.txt tests/fixtures/dictionary.txt
 check-core: $(BUILD)/test_dictc $(BUILD)/test_cli $(BUILD)/shizc $(BUILD)/fixture.dat $(BUILD)/test_input $(BUILD)/test_session $(BUILD)/test_engine $(BUILD)/test_sandbox $(BUILD)/shizc.dat

@@ -15,12 +15,14 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #define MAX_NODES 131072u
 #define MAX_STATES 131072u
 #define MAX_EXPANSIONS 8192u
 #define MAX_TRANSITIONS UINT64_C(32000000)
+#define CONVERSION_BUDGET_NS 50000000L
 #define MAX_USER 4096u
 #define NONE UINT32_MAX
 #define INF (INT64_MAX / 4)
@@ -28,6 +30,7 @@
 typedef struct {
     char *key, *value;
     uint16_t keylen, valuelen;
+    uint32_t order; /* Preserve the file order for equally scored user words. */
 } UserWord;
 typedef struct {
     const char *value;
@@ -45,16 +48,19 @@ struct shizc_engine {
     size_t map_size;
     const unsigned char *keys, *words, *strings, *matrix;
     uint32_t nkeys, nwords, pos, maxkey;
+    uint32_t first_byte[257], user_first_byte[257];
     UserWord *user;
-    size_t nuser;
+    size_t nuser, maxuser;
     uint16_t unknown_pos;
     Node *nodes;
     size_t node_cap, node_count;
     uint32_t ends[SHIZC_MAX_INPUT];
     uint32_t *best_rid, *best_lid;
-    uint16_t *active_rid;
-    size_t active_count;
+    uint16_t *active_rid, *active_lid;
+    size_t active_count, active_lid_count;
     uint64_t work;
+    struct timespec deadline;
+    int budget_expired;
     SearchState *states;
     uint32_t *heap;
     size_t states_cap, state_count, heap_cap, heap_count;
@@ -97,6 +103,7 @@ static int validate(shizc_engine *e, char *error, size_t cap) {
     e->keys = h + keyoff; e->words = h + wordoff;
     e->strings = h + stroff; e->matrix = h + matoff;
     uint32_t expected = 0, actual_maxkey = 0;
+    unsigned next_byte = 0;
     const char *last = NULL;
     for (uint32_t i = 0; i < e->nkeys; ++i) {
         const unsigned char *k = e->keys + (size_t)i * SHZ_KEY_SIZE;
@@ -107,8 +114,10 @@ static int validate(shizc_engine *e, char *error, size_t cap) {
         const char *text = (const char *)e->strings + at;
         if (last && strcmp(last, text) >= 0) goto invalid;
         last = text; expected += count;
+        while (next_byte <= (unsigned char)text[0]) e->first_byte[next_byte++] = i;
         if (len > actual_maxkey) actual_maxkey = len;
     }
+    while (next_byte <= 256) e->first_byte[next_byte++] = e->nkeys;
     if (expected != e->nwords || actual_maxkey != e->maxkey) goto invalid;
     for (uint32_t i = 0; i < e->nwords; ++i) {
         const unsigned char *w = e->words + (size_t)i * SHZ_WORD_SIZE;
@@ -123,6 +132,39 @@ static int validate(shizc_engine *e, char *error, size_t cap) {
 invalid:
     message(error, cap, "invalid or unsupported shizc dictionary"); return -1;
 }
+static int user_value_order(const void *left, const void *right) {
+    const UserWord *a = left, *b = right;
+    int order = strcmp(a->key, b->key);
+    if (!order) order = strcmp(a->value, b->value);
+    if (!order) order = (a->order > b->order) - (a->order < b->order);
+    return order;
+}
+static int user_file_order(const void *left, const void *right) {
+    const UserWord *a = left, *b = right;
+    int order = strcmp(a->key, b->key);
+    return order ? order : (a->order > b->order) - (a->order < b->order);
+}
+static void index_user(shizc_engine *e) {
+    if (!e->nuser) return;
+    qsort(e->user, e->nuser, sizeof *e->user, user_value_order);
+    size_t out = 0;
+    for (size_t i = 0; i < e->nuser; ++i) {
+        UserWord *u = &e->user[i];
+        if (out && !strcmp(e->user[out - 1].key, u->key) &&
+                   !strcmp(e->user[out - 1].value, u->value)) {
+            free(u->key); free(u->value);
+        } else e->user[out++] = *u;
+    }
+    e->nuser = out;
+    qsort(e->user, e->nuser, sizeof *e->user, user_file_order);
+    unsigned next_byte = 0;
+    for (size_t i = 0; i < e->nuser; ++i) {
+        while (next_byte <= (unsigned char)e->user[i].key[0])
+            e->user_first_byte[next_byte++] = (uint32_t)i;
+        if (e->user[i].keylen > e->maxuser) e->maxuser = e->user[i].keylen;
+    }
+    while (next_byte <= 256) e->user_first_byte[next_byte++] = (uint32_t)e->nuser;
+}
 static int load_user(shizc_engine *e, const char *path, char *error, size_t cap) {
     if (!path || !*path) return 0;
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
@@ -133,11 +175,14 @@ static int load_user(shizc_engine *e, const char *path, char *error, size_t cap)
     }
     FILE *f = fdopen(fd, "r");
     if (!f) { close(fd); message(error, cap, "cannot read user dictionary"); return -1; }
-    char line[8192]; size_t lineno = 0;
+    char line[8192]; size_t lineno = 0, bytes = 0, allocated = 0;
     for (;;) {
         size_t n = 0; int c;
         ++lineno;
-        while ((c = getc_unlocked(f)) != EOF && c != '\n') {
+        while ((c = getc_unlocked(f)) != EOF) {
+            /* A regular file can grow after fstat; bound the actual read too. */
+            if (++bytes > 4u * 1024u * 1024u) goto invalid;
+            if (c == '\n') break;
             if (!c || n + 1 >= sizeof line) goto invalid;
             line[n++] = (char)c;
         }
@@ -152,14 +197,19 @@ static int load_user(shizc_engine *e, const char *path, char *error, size_t cap)
         size_t kn = (size_t)(tab - line), vn = strlen(tab + 1);
         if (!kn || !vn || kn >= SHIZC_MAX_INPUT || vn >= SHIZC_MAX_OUTPUT ||
             !shz_valid_text(line, kn) || !shz_valid_text(tab + 1, vn) || e->nuser >= MAX_USER) goto invalid;
-        UserWord *u = realloc(e->user, (e->nuser + 1) * sizeof *u);
-        if (!u) goto memory;
-        e->user = u; u += e->nuser;
+        if (e->nuser == allocated) {
+            size_t next = allocated ? allocated * 2 : 64;
+            UserWord *words = realloc(e->user, next * sizeof *words);
+            if (!words) goto memory;
+            e->user = words; allocated = next;
+        }
+        UserWord *u = &e->user[e->nuser];
         u->key = strdup(line); u->value = strdup(tab + 1);
         if (!u->key || !u->value) { free(u->key); free(u->value); goto memory; }
-        u->keylen = (uint16_t)kn; u->valuelen = (uint16_t)vn; ++e->nuser;
+        u->keylen = (uint16_t)kn; u->valuelen = (uint16_t)vn;
+        u->order = (uint32_t)e->nuser; ++e->nuser;
     }
-    fclose(f); return 0;
+    fclose(f); index_user(e); return 0;
 invalid:
     fclose(f); message(error, cap, "invalid user dictionary at line %zu (reading<TAB>surface required)", lineno); return -1;
 memory:
@@ -186,7 +236,9 @@ shizc_engine *shizc_engine_open(const char *dictionary, const char *user_diction
     e->best_rid = malloc((size_t)e->pos * sizeof *e->best_rid);
     e->best_lid = malloc((size_t)e->pos * sizeof *e->best_lid);
     e->active_rid = malloc((size_t)e->pos * sizeof *e->active_rid);
-    if (!e->best_rid || !e->best_lid || !e->active_rid) { message(error, cap, "out of memory"); goto fail; }
+    e->active_lid = malloc((size_t)e->pos * sizeof *e->active_lid);
+    if (!e->best_rid || !e->best_lid || !e->active_rid || !e->active_lid) { message(error, cap, "out of memory"); goto fail; }
+    for (uint32_t i = 0; i < e->pos; ++i) e->best_rid[i] = e->best_lid[i] = NONE;
     if (load_user(e, user_dictionary, error, cap)) goto fail;
     return e;
 fail:
@@ -195,13 +247,24 @@ fail:
 void shizc_engine_close(shizc_engine *e) {
     if (!e) return;
     for (size_t i = 0; i < e->nuser; ++i) { free(e->user[i].key); free(e->user[i].value); }
-    free(e->user); free(e->nodes); free(e->best_rid); free(e->best_lid); free(e->active_rid);
+    free(e->user); free(e->nodes); free(e->best_rid); free(e->best_lid);
+    free(e->active_rid); free(e->active_lid);
     free(e->states); free(e->heap);
     if (e->map) munmap(e->map, e->map_size);
     free(e);
 }
 static int connection(const shizc_engine *e, uint16_t rid, uint16_t lid) {
     return shz_i16(e->matrix + 2 * ((size_t)rid * e->pos + lid));
+}
+/* Cooperative elapsed-time guard, sampled in batches to keep normal typing
+   cheap. It bounds our continued CPU work, not scheduler delays or kernel I/O. */
+static int budget_exhausted(shizc_engine *e) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) || now.tv_sec > e->deadline.tv_sec ||
+        (now.tv_sec == e->deadline.tv_sec && now.tv_nsec >= e->deadline.tv_nsec)) {
+        e->budget_expired = 1; return 1;
+    }
+    return 0;
 }
 static int room_nodes(shizc_engine *e) {
     if (e->node_count == MAX_NODES) return -1;
@@ -213,8 +276,11 @@ static int room_nodes(shizc_engine *e) {
     e->nodes = nodes; e->node_cap = cap; return 0;
 }
 static void prepare_position(shizc_engine *e, size_t start) {
-    for (uint32_t i = 0; i < e->pos; ++i) e->best_rid[i] = e->best_lid[i] = NONE;
-    e->active_count = 0;
+    /* Clear only POS entries touched at the previous boundary. Most boundaries
+       use a small fraction of the 2672 POS entries in the shipped dictionary. */
+    for (size_t i = 0; i < e->active_count; ++i) e->best_rid[e->active_rid[i]] = NONE;
+    for (size_t i = 0; i < e->active_lid_count; ++i) e->best_lid[e->active_lid[i]] = NONE;
+    e->active_count = e->active_lid_count = 0;
     for (uint32_t p = e->ends[start]; p != NONE; p = e->nodes[p].next_end) {
         uint16_t rid = e->nodes[p].rid; uint32_t old = e->best_rid[rid];
         if (old == NONE) { e->active_rid[e->active_count++] = rid; e->best_rid[rid] = p; }
@@ -224,6 +290,7 @@ static void prepare_position(shizc_engine *e, size_t start) {
 }
 static int add_node(shizc_engine *e, size_t start, size_t end, const char *value,
                     uint16_t value_len, uint16_t lid, uint16_t rid, int32_t word_cost) {
+    if (!(e->node_count & 255u) && budget_exhausted(e)) return -1;
     if (room_nodes(e)) return -1;
     uint32_t prev = e->best_lid[lid];
     if (prev == NONE) {
@@ -236,6 +303,7 @@ static int add_node(shizc_engine *e, size_t start, size_t end, const char *value
         e->work += e->active_count;
         if (e->work > MAX_TRANSITIONS || prev == NONE) return -1;
         e->best_lid[lid] = prev;
+        e->active_lid[e->active_lid_count++] = lid;
     }
     uint32_t at = (uint32_t)e->node_count++;
     e->nodes[at] = (Node){
@@ -258,10 +326,11 @@ static void refine(const shizc_engine *e, uint32_t *lo, uint32_t *hi, size_t dep
     *hi = l;
 }
 static int dictionary_nodes(shizc_engine *e, const char *text, size_t length, size_t start) {
-    uint32_t lo = 0, hi = e->nkeys;
+    unsigned first_byte = (unsigned char)text[start];
+    uint32_t lo = e->first_byte[first_byte], hi = e->first_byte[first_byte + 1];
     size_t max = length - start; if (max > e->maxkey) max = e->maxkey;
     for (size_t depth = 0; depth < max; ++depth) {
-        refine(e, &lo, &hi, depth, (unsigned char)text[start + depth]);
+        if (depth) refine(e, &lo, &hi, depth, (unsigned char)text[start + depth]);
         if (lo == hi) break;
         const unsigned char *k = e->keys + (size_t)lo * SHZ_KEY_SIZE;
         if (shz_u16(k + 12) != depth + 1) continue;
@@ -270,6 +339,39 @@ static int dictionary_nodes(shizc_engine *e, const char *text, size_t length, si
             const unsigned char *w = e->words + (size_t)i * SHZ_WORD_SIZE;
             if (add_node(e, start, start + depth + 1, (const char *)e->strings + shz_u32(w),
                          shz_u16(w + 12), shz_u16(w + 8), shz_u16(w + 10), shz_i32(w + 4))) return -1;
+        }
+    }
+    return 0;
+}
+static int user_byte(const UserWord *u, size_t depth) {
+    return depth < u->keylen ? (unsigned char)u->key[depth] : -1;
+}
+static int user_nodes(shizc_engine *e, const char *text, size_t length, size_t start) {
+    if (!e->nuser) return 0;
+    unsigned first = (unsigned char)text[start];
+    uint32_t lo = e->user_first_byte[first], hi = e->user_first_byte[first + 1];
+    size_t max = length - start; if (max > e->maxuser) max = e->maxuser;
+    for (size_t depth = 0; depth < max && lo < hi; ++depth) {
+        if (depth) {
+            int c = (unsigned char)text[start + depth];
+            uint32_t left = lo, right = hi;
+            while (left < right) {
+                uint32_t middle = left + (right - left) / 2;
+                if (user_byte(&e->user[middle], depth) < c) left = middle + 1;
+                else right = middle;
+            }
+            lo = left; right = hi;
+            while (left < right) {
+                uint32_t middle = left + (right - left) / 2;
+                if (user_byte(&e->user[middle], depth) <= c) left = middle + 1;
+                else right = middle;
+            }
+            hi = left;
+        }
+        for (uint32_t i = lo; i < hi && e->user[i].keylen == depth + 1; ++i) {
+            UserWord *u = &e->user[i];
+            if (add_node(e, start, start + u->keylen, u->value, u->valuelen,
+                         e->unknown_pos, e->unknown_pos, -2000)) return -1;
         }
     }
     return 0;
@@ -284,17 +386,14 @@ static int build_lattice(shizc_engine *e, const char *text, size_t length) {
     if (room_nodes(e)) return -1;
     e->nodes[0] = (Node){.value = "", .best = 0, .previous = NONE, .next_end = NONE};
     e->node_count = 1; e->ends[0] = 0;
+    size_t positions = 0;
     for (size_t start = 0; start < length;) {
+        if (!(positions++ & 15u) && budget_exhausted(e)) return -1;
         size_t width = utf8_width((unsigned char)text[start]);
         if (e->ends[start] != NONE) {
             prepare_position(e, start);
             if (dictionary_nodes(e, text, length, start)) return -1;
-            for (size_t i = 0; i < e->nuser; ++i) {
-                UserWord *u = &e->user[i];
-                if (u->keylen <= length - start && !memcmp(text + start, u->key, u->keylen))
-                    if (add_node(e, start, start + u->keylen, u->value, u->valuelen,
-                                 e->unknown_pos, e->unknown_pos, -2000)) return -1;
-            }
+            if (user_nodes(e, text, length, start)) return -1;
             /* Preserve arbitrary Unicode and ASCII without dropping an input byte. */
             if (add_node(e, start, start + width, text + start, (uint16_t)width,
                          e->unknown_pos, e->unknown_pos, 14000)) return -1;
@@ -342,6 +441,7 @@ static int less(const shizc_engine *e, uint32_t a, uint32_t b) {
            (e->states[a].estimate == e->states[b].estimate && a < b);
 }
 static int push_state(shizc_engine *e, uint32_t node, uint32_t next, int64_t g) {
+    if (!(e->state_count & 255u) && budget_exhausted(e)) return -1;
     if (e->state_count == MAX_STATES) return -1;
     if (e->state_count == e->states_cap) {
         size_t cap = e->states_cap ? e->states_cap * 2 : 1024;
@@ -409,8 +509,17 @@ int shizc_convert(shizc_engine *e, const char *reading, shizc_result *result,
         message(error, cap, "input must be UTF-8 text shorter than %d bytes", SHIZC_MAX_INPUT); return -1;
     }
     if (!length) { add_candidate(result, "", 0); return 0; }
+    e->budget_expired = 0;
+    if (clock_gettime(CLOCK_MONOTONIC, &e->deadline)) {
+        message(error, cap, "cannot start conversion timer"); return -1;
+    }
+    e->deadline.tv_nsec += CONVERSION_BUDGET_NS;
+    if (e->deadline.tv_nsec >= 1000000000L) {
+        e->deadline.tv_nsec -= 1000000000L; ++e->deadline.tv_sec;
+    }
     if (build_lattice(e, reading, length)) {
-        message(error, cap, "conversion resource limit exceeded"); return -1;
+        message(error, cap, e->budget_expired ? "conversion time limit exceeded" :
+                                               "conversion resource limit exceeded"); return -1;
     }
     if (first_candidate(e, length, result)) {
         result->count = 0; message(error, cap, "converted text exceeds output limit"); return -1;

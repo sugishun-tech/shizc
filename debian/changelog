@@ -1,3 +1,12 @@
+shizc (0.1.2) unstable; urgency=medium
+
+  * Bound conversion time and address-file reads; deduplicate user entries.
+  * Match Mozc's default Shift temporary ASCII behavior, including Shift taps.
+  * Fix width conversion and mixed-script editing; reduce input work and IPC.
+  * Add deadline, malformed-file, Shift/Caps, sustained IBus and fuzz regressions.
+
+ -- shizc contributors <shizc@localhost>  Thu, 10 Dec 2026 00:00:00 +0000
+
 shizc (0.1.1) unstable; urgency=medium
 
   * Fix IBus daemon discovery under seccomp and harden startup diagnostics.

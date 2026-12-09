@@ -1,0 +1,6 @@
+shizc (0.1.0) unstable; urgency=medium
+
+  * Initial C implementation using local dictionary data, IBus input and
+    seccomp network restrictions.
+
+ -- shizc contributors <shizc@localhost>  Thu, 10 Dec 2026 00:00:00 +0000

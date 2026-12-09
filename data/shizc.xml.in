@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component>
+  <name>org.freedesktop.IBus.Shizc</name>
+  <description>Local Japanese input in C</description>
+  <exec>@LIBEXECDIR@/ibus-engine-shizc --ibus</exec>
+  <version>0.1.0</version>
+  <license>BSD-3-Clause</license>
+  <author>shizc contributors</author>
+  <engines>
+    <engine>
+      <name>shizc</name>
+      <longname>shizc</longname>
+      <description>Japanese input</description>
+      <language>ja</language>
+      <license>BSD-3-Clause</license>
+      <author>shizc contributors</author>
+      <icon>@PREFIX@/share/icons/hicolor/scalable/apps/shizc.svg</icon>
+      <layout>default</layout>
+      <symbol>し</symbol>
+      <rank>80</rank>
+    </engine>
+  </engines>
+</component>

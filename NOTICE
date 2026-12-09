@@ -1,0 +1,24 @@
+shizc 0.1.0
+
+This is an independent C implementation using data from the user-supplied
+Mozc source archive. It is not an official Google/Mozc product and does not
+reproduce all of Mozc's conversion algorithms or behaviour.
+
+Reused data:
+- data/dictionary00.txt ... data/dictionary09.txt:
+  src/data/dictionary_oss/dictionary00.txt ... dictionary09.txt
+- data/connection.txt:
+  src/data/dictionary_oss/connection_single_column.txt
+- Romaji rules, where identified in source comments:
+  src/data/preedit/romanji-hiragana.tsv
+  src/data/preedit/hiragana-romanji.tsv
+
+No original Mozc icons, C++ sources, executable programs, network clients,
+platform-specific installers, or build dependency downloaders are included.
+The unchanged upstream attribution is in LICENSE.mozc. Retain it in binary
+and source distributions. Removing product branding does not remove the
+third-party copyright notices.
+
+The shizc icon was created for this project. assets/shizc-master.png is the
+image-generation source concept; the installed SVGs are the compact original
+vector variants. See assets/design.txt for the design brief.

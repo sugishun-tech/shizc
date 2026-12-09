@@ -1,0 +1,13 @@
+Source: shizc
+Section: utils
+Priority: optional
+Maintainer: shizc contributors <shizc@localhost>
+Build-Depends: debhelper-compat (= 13), build-essential, pkg-config, libibus-1.0-dev
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: shizc
+Architecture: amd64 arm64
+Depends: ${shlibs:Depends}, ${misc:Depends}, ibus
+Description: Local Japanese input method implemented in C
+ Read-only dictionary conversion with IBus integration and seccomp.

@@ -1,0 +1,117 @@
+SHELL := /bin/sh
+.DEFAULT_GOAL := all
+CC ?= cc
+PREFIX ?= /usr
+DATADIR ?= $(PREFIX)/share/shizc
+LIBEXECDIR ?= $(PREFIX)/libexec
+BUILD ?= build
+PKG_CONFIG ?= pkg-config
+override CPPFLAGS += -Iinclude -Isrc -D_FORTIFY_SOURCE=3 -DSHIZC_DATA_DIR='"$(DATADIR)"' -DSHIZC_LIBEXEC_DIR='"$(LIBEXECDIR)"' -DSHIZC_ICON='"$(PREFIX)/share/icons/hicolor/scalable/apps/shizc.svg"'
+CFLAGS ?= -O3 -g
+override CFLAGS += -std=c17 -Wall -Wextra -Wpedantic -Wformat=2 -Wshadow -Wstrict-prototypes -fstack-protector-strong -fPIE -fno-common
+override LDFLAGS += -Wl,-z,relro,-z,now -pie
+ifeq ($(SANITIZE),1)
+override CFLAGS := $(filter-out -O3,$(CFLAGS)) -O1 -fno-omit-frame-pointer -fsanitize=address,undefined
+override LDFLAGS += -fsanitize=address,undefined
+else
+override CFLAGS += -flto
+override LDFLAGS += -flto
+endif
+IBUS_CFLAGS = $(shell $(PKG_CONFIG) --cflags ibus-1.0 2>/dev/null)
+IBUS_LIBS = $(shell $(PKG_CONFIG) --libs ibus-1.0 2>/dev/null)
+CONFIG_TARGETS := shizc ibus-engine-shizc dictc test_input test_session test_engine test_sandbox test_cli test_dictc bench test_gio_sandbox test_ibus
+$(addprefix $(BUILD)/,$(CONFIG_TARGETS)): $(BUILD)/build.config
+CORE := $(BUILD)/engine.o $(BUILD)/input.o
+RUNTIME := $(CORE) $(BUILD)/sandbox.o
+DICT_TEXT := $(sort $(wildcard data/dictionary[0-9][0-9].txt))
+.PHONY: all core ibus check check-core check-sanitize check-integration benchmark clean install uninstall deb FORCE
+all: core ibus
+define BUILD_CONFIGURATION
+CC=$(CC)
+CPPFLAGS=$(CPPFLAGS)
+CFLAGS=$(CFLAGS)
+LDFLAGS=$(LDFLAGS)
+IBUS_CFLAGS=$(IBUS_CFLAGS)
+IBUS_LIBS=$(IBUS_LIBS)
+endef
+FORCE:
+$(BUILD)/build.config: FORCE | $(BUILD)
+	$(file >$@.new,$(BUILD_CONFIGURATION))
+	@if ! cmp -s $@.new $@; then mv $@.new $@; else rm -f $@.new; fi
+
+core: $(BUILD)/shizc $(BUILD)/shizc.dat
+ibus: $(BUILD)/ibus-engine-shizc
+$(BUILD):
+	mkdir -p $@
+$(BUILD)/%.o: src/%.c include/shizc.h $(BUILD)/build.config | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
+$(BUILD)/engine.o: src/dict_format.h
+$(BUILD)/session.o: include/session.h
+$(BUILD)/ibus.o: src/ibus.c include/shizc.h include/session.h $(BUILD)/build.config | $(BUILD)
+	@$(PKG_CONFIG) --exists ibus-1.0 || { printf '%s\n' 'Install libibus-1.0-dev and pkg-config, or build CLI only: make core'; exit 1; }
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(IBUS_CFLAGS) -MMD -MP -c $< -o $@
+$(BUILD)/shizc: $(BUILD)/main.o $(RUNTIME)
+	$(CC) $(CFLAGS) $(filter %.c %.o,$^) $(LDFLAGS) -o $@
+$(BUILD)/ibus-engine-shizc: $(BUILD)/ibus.o $(BUILD)/session.o $(RUNTIME)
+	$(CC) $(CFLAGS) $(filter %.c %.o,$^) $(LDFLAGS) $(IBUS_LIBS) -o $@
+$(BUILD)/dictc: tools/dictc.c src/dict_format.h include/shizc.h $(BUILD)/input.o | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) tools/dictc.c $(BUILD)/input.o $(LDFLAGS) -o $@
+$(BUILD)/shizc.dat: $(BUILD)/dictc data/connection.txt $(DICT_TEXT)
+	$(BUILD)/dictc $@ data/connection.txt $(DICT_TEXT)
+$(BUILD)/test_input: tests/test_input.c $(BUILD)/input.o | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c %.o,$^) $(LDFLAGS) -o $@
+$(BUILD)/test_session: tests/test_session.c $(BUILD)/session.o $(CORE) | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c %.o,$^) $(LDFLAGS) -o $@
+$(BUILD)/test_dictc: tests/test_dictc.c | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c,$^) $(LDFLAGS) -o $@
+$(BUILD)/test_cli: tests/test_cli.c | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c,$^) $(LDFLAGS) -o $@
+$(BUILD)/test_engine: tests/test_engine.c $(CORE) | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c %.o,$^) $(LDFLAGS) -o $@
+$(BUILD)/test_sandbox: tests/test_sandbox.c $(BUILD)/sandbox.o | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread $(filter %.c %.o,$^) $(LDFLAGS) -o $@
+$(BUILD)/bench: tools/bench.c $(RUNTIME) | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c %.o,$^) $(LDFLAGS) -o $@
+benchmark: $(BUILD)/bench $(BUILD)/shizc.dat
+	$(BUILD)/bench $(BUILD)/shizc.dat 100
+$(BUILD)/fixture.dat: $(BUILD)/dictc tests/fixtures/connection.txt tests/fixtures/dictionary.txt
+	$(BUILD)/dictc $@ tests/fixtures/connection.txt tests/fixtures/dictionary.txt
+check-core: $(BUILD)/test_dictc $(BUILD)/test_cli $(BUILD)/shizc $(BUILD)/fixture.dat $(BUILD)/test_input $(BUILD)/test_session $(BUILD)/test_engine $(BUILD)/test_sandbox $(BUILD)/shizc.dat
+	$(BUILD)/test_dictc $(BUILD)/dictc
+	$(BUILD)/test_cli $(BUILD)/shizc $(BUILD)/shizc.dat
+	$(BUILD)/test_input
+	$(BUILD)/test_session $(BUILD)/shizc.dat
+	$(BUILD)/test_engine $(BUILD)/shizc.dat $(BUILD)/fixture.dat
+	$(BUILD)/test_sandbox
+$(BUILD)/test_gio_sandbox: tests/test_gio_sandbox.c $(BUILD)/sandbox.o | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(shell $(PKG_CONFIG) --cflags gio-2.0) $(filter %.c %.o,$^) $(LDFLAGS) $(shell $(PKG_CONFIG) --libs gio-2.0) -o $@
+$(BUILD)/ibus-test.o: src/ibus.c include/shizc.h include/shizc_ibus.h include/session.h $(BUILD)/build.config | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(IBUS_CFLAGS) -DSHIZC_IBUS_NO_MAIN -MMD -MP -c $< -o $@
+$(BUILD)/test_ibus: tests/test_ibus.c $(BUILD)/ibus-test.o $(BUILD)/session.o $(RUNTIME) | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(IBUS_CFLAGS) $(filter %.c %.o,$^) $(LDFLAGS) $(IBUS_LIBS) -o $@
+check-integration: $(BUILD)/test_gio_sandbox $(BUILD)/test_ibus $(BUILD)/shizc.dat
+	$(BUILD)/test_gio_sandbox
+	$(BUILD)/test_ibus $(BUILD)/shizc.dat
+check: check-core
+check-sanitize:
+	ASAN_OPTIONS=detect_leaks=0 $(MAKE) BUILD=build-sanitize SANITIZE=1 check-core
+install: all
+	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(LIBEXECDIR) $(DESTDIR)$(DATADIR) $(DESTDIR)$(PREFIX)/share/ibus/component $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps $(DESTDIR)$(PREFIX)/share/doc/shizc
+	install -m 0755 $(BUILD)/shizc $(DESTDIR)$(PREFIX)/bin/shizc
+	install -m 0755 $(BUILD)/ibus-engine-shizc $(DESTDIR)$(LIBEXECDIR)/ibus-engine-shizc
+	install -m 0644 $(BUILD)/shizc.dat $(DESTDIR)$(DATADIR)/shizc.dat
+	sed -e 's|@LIBEXECDIR@|$(LIBEXECDIR)|g' -e 's|@PREFIX@|$(PREFIX)|g' data/shizc.xml.in > $(DESTDIR)$(PREFIX)/share/ibus/component/shizc.xml
+	chmod 0644 $(DESTDIR)$(PREFIX)/share/ibus/component/shizc.xml
+	install -m 0644 assets/shizc.svg assets/shizc-symbolic.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/
+	install -m 0644 LICENSE NOTICE LICENSE.mozc README.md docs/security.md docs/architecture.md docs/data-format.md docs/verification.md $(DESTDIR)$(PREFIX)/share/doc/shizc/
+uninstall:
+	rm -f $(DESTDIR)$(PREFIX)/bin/shizc $(DESTDIR)$(LIBEXECDIR)/ibus-engine-shizc $(DESTDIR)$(PREFIX)/share/ibus/component/shizc.xml $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/shizc.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/shizc-symbolic.svg
+	rm -f $(DESTDIR)$(DATADIR)/shizc.dat
+	rmdir $(DESTDIR)$(DATADIR) 2>/dev/null || true
+	rm -f $(addprefix $(DESTDIR)$(PREFIX)/share/doc/shizc/,LICENSE NOTICE LICENSE.mozc README.md security.md architecture.md data-format.md verification.md)
+	rmdir $(DESTDIR)$(PREFIX)/share/doc/shizc 2>/dev/null || true
+deb:
+	sh tools/package-deb.sh
+clean:
+	rm -rf build build-sanitize build-package stage dist
+-include $(wildcard $(BUILD)/*.d)

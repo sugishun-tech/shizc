@@ -1,8 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <title>shizc</title>
+  <title>shizc — し</title>
   <rect x="4" y="4" width="120" height="120" rx="27" fill="#0b1020"/>
-  <g fill="none" stroke="#a6f5cf" stroke-width="14" stroke-linecap="round">
-    <path d="M40 34v34c0 26 28 32 50 10"/>
-    <path d="M67 43q8 8 18 9"/>
-  </g>
+  <path d="M43 30 C42 44 41 57 41 72 C41 90 49 98 62 98 C77 98 90 90 99 77"
+        fill="none" stroke="#a6f5cf" stroke-width="14"
+        stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

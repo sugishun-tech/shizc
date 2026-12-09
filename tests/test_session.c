@@ -98,6 +98,16 @@ int main(int argc,char **argv) {
     clear();assert(key(SZ_KEY_TEXT,0x65e5,0)==1);preedit("日");
     assert(key(SZ_KEY_TEXT,0x1f600,0)==1);preedit("日😀");
     key(SZ_KEY_BACKSPACE,0,0);preedit("日");
+    /* Direct Unicode keyvals must commit and convert the displayed kana. */
+    clear();assert(key(SZ_KEY_TEXT,0x30ab,0)==1);preedit("か");
+    key(SZ_KEY_ENTER,0,0);assert(!strcmp(session->commit,"か"));
+    clear();
+    const uint32_t katakana[]={0x30cb,0x30db,0x30f3,0x30b4};
+    for(size_t i=0;i<sizeof(katakana)/sizeof(katakana[0]);++i)
+        assert(key(SZ_KEY_TEXT,katakana[i],0)==1);
+    preedit("にほんご");assert(key(SZ_KEY_SPACE,0,0)==1);
+    preedit("日本語");key(SZ_KEY_ENTER,0,0);
+    assert(!strcmp(session->commit,"日本語"));
     clear();unsigned accepted=0;
     while(key(SZ_KEY_TEXT,'a',0)==1) ++accepted;
     assert(accepted==341 && strlen(session->preedit)==1023);

@@ -251,6 +251,17 @@ int shizc_sandbox_enter(int strict, char *error, size_t size)
     if (strict) result_nr(&b, SYS_connect, DENY);
     else allow_nr(&b, SYS_connect);
 
+    /* IBus checks the daemon PID with kill(pid, 0) when discovering its
+     * address file. Signal zero is an existence/permission query, not signal
+     * delivery. Denying it makes a live local IBus daemon appear absent.
+     * Continue denying every actual signal, including process-group sends.
+     */
+    JUMP(&b, BPF_JMP | BPF_JEQ | BPF_K, SYS_kill, 0, 4);
+    STMT(&b, BPF_LD | BPF_W | BPF_ABS, LO_ARG(1));
+    JUMP(&b, BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 1);
+    STMT(&b, BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+    STMT(&b, BPF_RET | BPF_K, DENY);
+
     /* clone3 hides its flags behind a pointer seccomp cannot dereference.
      * ENOSYS makes glibc use clone; only real shared-memory threads pass.
      */

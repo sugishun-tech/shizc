@@ -93,13 +93,10 @@ static int materialize(shizc_session *s) {
 int shizc_session_commit(shizc_session *s) {
     if(!s) return -1;
     if(!s->length) return 0;
-    if(s->mode==SZ_EDIT) {
-        if(shizc_romaji(s->raw,s->commit,sizeof(s->commit),1)<0)
-            return failure(s,"Input cannot be committed");
-    } else {
-        if(refresh(s)<0) return -1;
-        memcpy(s->commit,s->preedit,strlen(s->preedit)+1);
-    }
+    /* Commit exactly the finalized display, including direct Unicode kana.
+     * Using only the raw romaji conversion here committed カ while showing か. */
+    if(refresh(s)<0) return -1;
+    memcpy(s->commit,s->preedit,strlen(s->preedit)+1);
     clear_preedit(s);
     return 1;
 }
@@ -128,8 +125,9 @@ static int convert(shizc_session *s,shizc_engine *engine,int direction) {
         return refresh(s)<0?-1:1;
     }
     if(!engine) return failure(s,"Conversion dictionary is unavailable");
-    char reading[SHIZC_MAX_INPUT];
-    if(shizc_romaji(s->raw,reading,sizeof(reading),1)<0)
+    char roman[SHIZC_MAX_INPUT],reading[SHIZC_MAX_INPUT];
+    if(shizc_romaji(s->raw,roman,sizeof(roman),1)<0 ||
+       shizc_hiragana(roman,reading,sizeof(reading))<0)
         return failure(s,"Input limit reached");
     if(shizc_convert(engine,reading,&s->candidates,s->error,sizeof(s->error))<0) {
         /* Engine error text must not contain input data; clear candidates. */

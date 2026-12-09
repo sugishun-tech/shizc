@@ -18,6 +18,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "shizc_ibus.h"
+#include "shizc_startup.h"
 
 #define SHIZC_COMPONENT "org.freedesktop.IBus.Shizc"
 #ifndef SHIZC_ICON
@@ -215,12 +216,10 @@ static void shizc_ibus_init(ShizcIBus *self) {
     ibus_prop_list_append(self->properties,self->mode_property);
 }
 #ifndef SHIZC_IBUS_NO_MAIN
-static void disconnected(IBusBus *bus,gpointer data) {(void)bus;(void)data;ibus_quit();}
-
-static int local_address(const char *address) {
-    if(!address || strncmp(address,"unix:",5) || strchr(address,';')) return 0;
-    return strstr(address,"path=") || strstr(address,"abstract=");
+static void disconnected(GDBusConnection *connection,gboolean remote,GError *error,gpointer data) {
+    (void)connection;(void)remote;(void)error;(void)data;ibus_quit();
 }
+
 static const char *default_user_dictionary(char *buffer,size_t capacity) {
     const char *config=getenv("XDG_CONFIG_HOME"),*home=getenv("HOME");
     int n;
@@ -253,39 +252,29 @@ int main(int argc,char **argv) {
     converter=shizc_engine_open(dictionary,user_dictionary,error,sizeof(error));
     if(!converter) {fprintf(stderr,"shizc: %s\n",error);return 1;}
     ibus_init();
-    const char *address=ibus_get_address(),*session_address=getenv("DBUS_SESSION_BUS_ADDRESS");
-    if(!local_address(address) || (session_address && !local_address(session_address))) {
-        fputs("shizc: an existing local UNIX IBus/D-Bus connection is required\n",stderr);
+    GError *bus_error=NULL;
+    GDBusConnection *connection=shizc_ibus_connect(&bus_error);
+    if(!connection) {
+        fprintf(stderr,"shizc: %s\n",bus_error?bus_error->message:"IBus connection failed");
+        g_clear_error(&bus_error);shizc_engine_close(converter);return 1;
+    }
+    g_signal_connect(connection,"closed",G_CALLBACK(disconnected),NULL);
+    IBusFactory *factory=shizc_ibus_register(connection,by_ibus,shizc_ibus_get_type(),&bus_error);
+    if(!factory) {
+        fprintf(stderr,"shizc: %s\n",bus_error?bus_error->message:"IBus registration failed");
+        g_clear_error(&bus_error);g_dbus_connection_close_sync(connection,NULL,NULL);
+        g_object_unref(connection);shizc_engine_close(converter);return 1;
+    }
+    if(shizc_sandbox_seal(error,sizeof(error))) {
+        fprintf(stderr,"shizc: sandbox sealing failed: %s\n",error);
+        ibus_object_destroy(IBUS_OBJECT(factory));g_object_unref(factory);
+        g_dbus_connection_close_sync(connection,NULL,NULL);g_object_unref(connection);
         shizc_engine_close(converter);return 1;
-    }
-    IBusBus *bus=ibus_bus_new();
-    if(!bus || !ibus_bus_is_connected(bus)) {
-        fputs("shizc: cannot connect to the local IBus daemon\n",stderr);
-        if(bus) g_object_unref(bus);
-        shizc_engine_close(converter);return 1;
-    }
-    g_signal_connect(bus,"disconnected",G_CALLBACK(disconnected),NULL);
-    IBusFactory *factory=ibus_factory_new(ibus_bus_get_connection(bus));
-    ibus_factory_add_engine(factory,"shizc",shizc_ibus_get_type());
-    gboolean registered=FALSE;
-    if(by_ibus) {
-        guint32 reply=ibus_bus_request_name(bus,SHIZC_COMPONENT,IBUS_BUS_NAME_FLAG_DO_NOT_QUEUE);
-        registered=reply==IBUS_BUS_REQUEST_NAME_REPLY_PRIMARY_OWNER;
-    } else {
-        IBusComponent *component=ibus_component_new(SHIZC_COMPONENT,"shizc Japanese input",
-            SHIZC_VERSION,"BSD-3-Clause","shizc contributors","","","");
-        IBusEngineDesc *desc=ibus_engine_desc_new("shizc","shizc","Offline Japanese input",
-            "ja","BSD-3-Clause","shizc contributors",SHIZC_ICON,"default");
-        ibus_component_add_engine(component,desc);
-        registered=ibus_bus_register_component(bus,component);
-        g_object_unref(component);
-    }
-    if(!registered || shizc_sandbox_seal(error,sizeof(error))) {
-        fputs("shizc: registration or sandbox sealing failed\n",stderr);
-        g_object_unref(factory);g_object_unref(bus);shizc_engine_close(converter);return 1;
     }
     ibus_main();
-    g_object_unref(factory);g_object_unref(bus);shizc_engine_close(converter);
+    ibus_object_destroy(IBUS_OBJECT(factory));g_object_unref(factory);
+    g_dbus_connection_close_sync(connection,NULL,NULL);g_object_unref(connection);
+    shizc_engine_close(converter);
     return 0;
 }
 

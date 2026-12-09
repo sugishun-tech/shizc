@@ -1,14 +1,11 @@
-shizc / calm local input
+shizc / し
 
-Midnight ink #0b1020 and soft mint #a6f5cf. Two broad strokes echo hiragana
-shi and the initial s without relying on a font. The rounded-square application
-icon and monochrome panel icon remain legible at 16-32 pixels. No Google/Mozc
-brand assets are reused.
+The mark is the Japanese hiragana shi (U+3057), one continuous stroke.
+There are no dots, dakuten, decorative strokes, or letter-S references.
 
-Concept generated with the built-in image generation tool, transparent canvas.
-Prompt: A single original icon for shizc, a minimal fast local Japanese input
-method for Debian; an abstract s / hiragana shi gesture with two or three bold
-clean strokes, midnight ink rounded square and mint symbol, generous negative
-space; flat geometry, no mockup, no text, no existing brand imagery.
+Color SVG: midnight ink #0b1020 tile, mint #a6f5cf letter.
+Symbolic SVG: one dark monochrome letter for the panel.
+The 1254 x 1254 transparent PNG is rendered directly from shizc.svg so the
+raster and vector assets share exactly the same letter geometry.
 
-The production SVG variants are source-controlled code-native vector assets.
+The application SVG, symbolic SVG, and PNG are original project assets.

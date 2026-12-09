@@ -36,6 +36,11 @@ static gpointer client_fn(gpointer unused) {
 int main(void) {
  if(socketpair(AF_UNIX,SOCK_STREAM,0,pairfd)){perror("pair");return 1;}
  char err[256];if(shizc_sandbox_enter(0,err,sizeof(err))){fprintf(stderr,"enter: %s\n",err);return 1;}
+ /* IBusBus initializes its existing address directory using this GLib helper.
+  * mkdir itself stays blocked; GLib's read-only fallback must recognize the
+  * existing directory instead of failing because the initial mkdir got EPERM.
+  */
+ if(g_mkdir_with_parents("/tmp",0700)!=0){perror("existing directory check");return 1;}
  GError*e=NULL;GSocket*s=g_socket_new_from_fd(pairfd[0],&e);
  if(!s){fprintf(stderr,"server socket: %s\n",e->message);return 1;}
  GSocketConnection*c=g_socket_connection_factory_create_connection(s);

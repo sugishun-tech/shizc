@@ -184,6 +184,10 @@ int main(int argc,char **argv) {
     assert(key(IBUS_KEY_Zenkaku_Hankaku,0));type("ka");
     assert(!strcmp(last_preedit,"か"));empty_method("Disable");
     assert(!preedit_visible && !last_preedit[0]);
+    /* Exercise a real Unicode keysym; Enter must commit the displayed hiragana. */
+    empty_method("Enable");empty_method("FocusIn");
+    assert(key(0x010030abu,0));assert(!strcmp(last_preedit,"か"));
+    assert(key(IBUS_KEY_Return,0));assert(commits==4 && !strcmp(last_commit,"か"));
     g_object_unref(engine);
     g_dbus_connection_signal_unsubscribe(client,subscription);
     assert(g_dbus_connection_close_sync(client,NULL,&error));assert(!error);

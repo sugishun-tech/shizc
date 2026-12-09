@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <linux/io_uring.h>
 #include <linux/sched.h>
+#include <limits.h>
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
@@ -142,6 +143,28 @@ static int readonly_files(void)
     CHECK(openat(AT_FDCWD,"/tmp/shizc-sandbox-must-not-exist",O_WRONLY|O_CREAT,0600)==-1 && errno==EPERM);
     return 0;
 }
+static int daemon_liveness(void)
+{
+    pid_t self=getpid();
+    CHECK(kill(self,0)==0);
+    CHECK(enter(0)==0);
+    CHECK(kill(self,0)==0);
+    errno=0;
+    CHECK(kill((pid_t)INT_MAX,0)==-1 && errno==ESRCH);
+    const int signals[]={SIGHUP,SIGTERM,SIGKILL,SIGUSR1,SIGCONT};
+    for(size_t i=0;i<sizeof(signals)/sizeof(signals[0]);++i) {
+        errno=0;
+        CHECK(kill(self,signals[i])==-1 && errno==EPERM);
+        errno=0;
+        CHECK(kill(0,signals[i])==-1 && errno==EPERM);
+    }
+    char error[256];
+    CHECK(shizc_sandbox_seal(error,sizeof(error))==0);
+    CHECK(kill(self,0)==0);
+    errno=0;
+    CHECK(kill(self,SIGTERM)==-1 && errno==EPERM);
+    return 0;
+}
 static int inherited_socket(void)
 {
     int fd=socket(AF_INET,SOCK_DGRAM|SOCK_CLOEXEC,0);
@@ -255,6 +278,7 @@ int main(void)
         {"strict mode creates no sockets",strict_mode,0},
         {"exec/fork/io_uring/ptrace and privilege changes denied",dangerous_syscalls,0},
         {"dictionary reads allowed, new file writes denied",readonly_files,0},
+        {"IBus daemon liveness probes allowed, real signals denied",daemon_liveness,0},
         {"inherited IPv4 socket rejected",inherited_socket,0},
         {"inherited IPv6 stdin socket rejected",inherited_standard_socket,0},
         {"sealed IPC remains functional, new connections denied",seal,0},

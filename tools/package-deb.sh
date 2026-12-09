@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 arch=$(dpkg --print-architecture)
 case "$arch" in amd64|arm64) ;; *) printf '%s\n' 'shizc supports Debian amd64/arm64 only' >&2; exit 1;; esac
-version=0.1.0
+version=0.1.1
 mkdir -p dist
 stage=$(mktemp -d "${TMPDIR:-/tmp}/shizc-package.XXXXXX")
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
@@ -23,6 +23,7 @@ Architecture: $arch
 Maintainer: shizc contributors <shizc@localhost>
 Installed-Size: $size
 Depends: libc6 (>= 2.38), libibus-1.0-5 (>= 1.5.29), libglib2.0-0t64 (>= 2.80), ibus
+Recommends: ibus-gtk, ibus-gtk3, ibus-gtk4, im-config
 Description: Local Japanese input method implemented in C
  Read-only Mozc dictionary data with a compact C conversion engine,
  IBus integration and Linux seccomp restrictions. No automatic learning,

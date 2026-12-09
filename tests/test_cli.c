@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include "shizc.h"
 #include <assert.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -34,7 +35,7 @@ int main(int argc,char **argv) {
     /* Avoid reading the testing user's optional private dictionary. */
     CHECK(setenv("XDG_CONFIG_HOME","/nonexistent-shizc-test-config",1)==0);
     char *version[]={program,"--version",NULL};
-    CHECK(invoke(version,output,sizeof output,0)==0);CHECK(!strcmp(output,"shizc 0.1.0\n"));
+    CHECK(invoke(version,output,sizeof output,0)==0);CHECK(!strcmp(output,"shizc " SHIZC_VERSION "\n"));
     char *empty[]={program,NULL};CHECK(invoke(empty,NULL,0,0)==2);
     const char *bad_limits[]={"0","33","-1","nonsense","9999999999999999999999"};
     for(size_t i=0;i<sizeof bad_limits/sizeof bad_limits[0];i++) {

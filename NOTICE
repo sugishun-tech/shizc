@@ -1,4 +1,4 @@
-shizc 0.1.0
+shizc 0.1.1
 
 This is an independent C implementation using data from the user-supplied
 Mozc source archive. It is not an official Google/Mozc product and does not
@@ -19,6 +19,7 @@ The unchanged upstream attribution is in LICENSE.mozc. Retain it in binary
 and source distributions. Removing product branding does not remove the
 third-party copyright notices.
 
-The shizc icon was created for this project. assets/shizc-master.png is the
-image-generation source concept; the installed SVGs are the compact original
-vector variants. See assets/design.txt for the design brief.
+The shizc icon is a single continuous hiragana shi stroke without extra marks.
+assets/shizc.svg is the color vector source; shizc-symbolic.svg is its panel
+variant and shizc-master.png is rendered from the color SVG. No upstream icon
+or generated concept raster remains in these files.

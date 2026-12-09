@@ -1,3 +1,11 @@
+shizc (0.1.1) unstable; urgency=medium
+
+  * Fix IBus daemon discovery under seccomp and harden startup diagnostics.
+  * Avoid unnecessary IBusBus filesystem initialization and reconnects.
+  * Correct input normalization and replace every icon with dotless shi.
+
+ -- shizc contributors <shizc@localhost>  Thu, 10 Dec 2026 00:00:00 +0000
+
 shizc (0.1.0) unstable; urgency=medium
 
   * Initial C implementation using local dictionary data, IBus input and

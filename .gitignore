@@ -1,6 +1,0 @@
-/build/
-/build-*/
-/stage/
-/dist/
-*.o
-*.d

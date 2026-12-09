@@ -18,6 +18,8 @@
 | 既存 AF_UNIX 接続の送受信 | 許可 | 許可 | 許可 |
 | 外部プログラム起動・新しい子プロセス | 拒否 | 拒否 | 拒否 |
 | 共有メモリーのワーカースレッド | 許可 | 許可 | 許可 |
+| `kill(pid, 0)` によるプロセスの存在確認 | 許可 | 許可 | 許可 |
+| 実際のシグナル送信 | 拒否 | 拒否 | 拒否 |
 | io_uring / ptrace / bpf / pidfd_getfd / 名前空間変更 | 拒否 | 拒否 | 拒否 |
 | ファイルの書き込み用オープン・作成 | 拒否 | 拒否 | 拒否 |
 | 既存の標準出力への出力 | 許可 | 許可 | 許可 |
@@ -25,6 +27,8 @@
 IBus は Unix ドメインソケット経由でデスクトップと通信する。バス接続と登録が終わったら、第2段階のフィルターで新しいソケットと接続を禁止する。両段階とも `SECCOMP_FILTER_FLAG_TSYNC` を必須にし、既に動いている GLib / D-Bus スレッドにも同じ制限を掛ける。バスを失った後の自動再接続は許可されない。
 
 `clone3` はフラグがポインターの先にあり seccomp では検査できないため `ENOSYS` にする。glibc は従来の `clone` に戻り、`CLONE_THREAD | CLONE_VM | CLONE_SIGHAND` を満たすスレッドだけを作れる。`execve`、`execveat`、`fork`、`vfork` とプロセス作成用 `clone` は拒否する。amd64 では x32 ABI への切り替えを拒否する。
+
+IBusがアドレスファイルから接続先を調べるときは、記録されたデーモンPIDに対して `kill(pid, 0)` で生存を確認する。シグナル番号0はシグナルを送らない問い合わせなので許可する。0.1.0ではこれも拒否していたため、生存中のIBusを存在しないと誤判定し、接続前に終了していた。許可するのは番号0だけであり、実際のシグナル送信やIP通信の許可は追加しない。
 
 ## 保証の範囲
 
@@ -43,5 +47,7 @@ Unix ソケットの `recvmsg` は D-Bus に必要なので許可する。Unix �
 作成時の実行環境では、shizc のフィルターを掛ける前から `socket(AF_UNIX, ...)` と ptrace がホスト側に拒否されていた。AF_UNIX の新規ソケット作成だけを明示的に SKIP し、利用可能な `socketpair(AF_UNIX, ...)` でローカル IPC の維持と遮断を検証した。ホスト側の拒否を shizc 自身の検証結果と取り違えない。通常の Debian デスクトップでの IBus 起動確認は別途必要になる。
 
 `tests/test_gio_sandbox.c` では、利用可能な Unix socketpair を使って実際の GDBus クライアントとサーバーを認証接続する。GLib ワーカースレッド起動後に通信制限を強化し、メインループで D-Bus シグナルの送信・受信・flush・切断ができることも検証した。デスクトップ IBus 全体の確認とは分けて扱う。
+
+追加の回帰試験は、既存プロセスへの `kill(pid, 0)` が成功し、存在しないPIDは通常の `ESRCH` になり、SIGTERM等の実際のシグナルは引き続き拒否されることを確認する。0.1.0のフィルターに同じ試験を適用すると生存確認が `EPERM` で失敗することも再現した。GLibが既存ディレクトリを確認する `g_mkdir_with_parents` の読み取り専用フォールバックも確認する。新しいディレクトリを作る権限は追加していない。
 
 参考: [Linux kernel: Seccomp BPF](https://www.kernel.org/doc/html/latest/userspace-api/seccomp_filter.html)、[Linux man-pages: seccomp(2)](https://man7.org/linux/man-pages/man2/seccomp.2.html)。

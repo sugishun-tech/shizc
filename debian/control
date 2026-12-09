@@ -9,5 +9,6 @@ Rules-Requires-Root: no
 Package: shizc
 Architecture: amd64 arm64
 Depends: ${shlibs:Depends}, ${misc:Depends}, ibus
+Recommends: ibus-gtk, ibus-gtk3, ibus-gtk4, im-config
 Description: Local Japanese input method implemented in C
  Read-only dictionary conversion with IBus integration and seccomp.

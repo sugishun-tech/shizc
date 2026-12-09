@@ -1,4 +1,4 @@
-# shizc 0.1.0 implementation
+# shizc 0.1.1 implementation
 
 ## Scope
 
@@ -24,7 +24,10 @@ is not implemented; shorter phrases can be converted individually.
   are supported. `--` allows a reading beginning with a hyphen.
 - `ibus-engine-shizc`: IBus engine, one shared loaded system dictionary, separate
   volatile composition state per input context. Uses the IBus panel, not a
-  custom renderer. No runtime helper process is launched.
+  custom renderer. No runtime helper process is launched. Startup uses the public
+  GDBusConnection and IBusFactory APIs directly. It reads one existing local IBus
+  address, performs the standard bus handshake/name registration, then seals the
+  socket policy. It does not instantiate IBusBus or watch/recreate its bus directory.
 - `dictc`: build-time C dictionary compiler. Not installed as a runtime daemon.
 
 ## Data and performance
@@ -84,8 +87,12 @@ eliminated or that the desktop itself cannot communicate.
 
 ## Verification
 
-`make check` runs input, session, engine and sandbox tests.
+`make check` runs input, session, engine, sandbox, and startup/integration tests.
 `make check-sanitize` builds separate ASan/UBSan executables.
-`make check-integration` exercises real GLib/GIO and IBus peer protocols.
+`make check-integration` exercises real libibus address/PID discovery, GLib/GIO,
+IBus registration/factory protocols, and input/commit signals.
+`make check-desktop` is an optional isolated real-daemon test when local Unix
+sockets, ibus-daemon and dbus-run-session are available. It does not need a display
+server, modify the current desktop, or replace checks in actual applications.
 `make benchmark` measures repeated conversions after dictionary initialization.
 See verification.md for the actual run results and limitations of this release.

@@ -22,16 +22,41 @@ static uint32_t random32(void) {
 }
 int main(void) {
     roman("","",0);roman("aiueo","あいうえお",0);
-    roman("konnichiha","こんにちは",0);
-    roman("Konnichiha","こんにちは",0);
+    roman("kon'nichiha","こんにちは",0);
+    roman("Konnnichiha","こんにちは",0);
+    roman("konnichiha","こんいちは",0);
     roman("gakkou","がっこう",1);
     roman("matcha","まっちゃ",1);
     roman("shin'ya","しんや",1);
     roman("kin'youbi","きんようび",1);
     roman("kan'i","かんい",1);
     roman("kan","かn",0);roman("kan","かん",1);
-    roman("nn","ん",0);roman("nna","んな",0);
+    roman("nn","ん",0);roman("nna","んあ",0);
     roman("onnna","おんな",1);roman("nnni","んに",1);
+    roman("n","n",0);roman("n","ん",1);
+    roman("nnn","んn",0);roman("nnn","んん",1);
+    roman("nnnn","んん",0);roman("nnnnn","んんn",0);
+    roman("nnnnn","んんん",1);roman("nnnnnn","んんん",0);
+    roman("naninuneno","なにぬねの",0);
+    roman("nnanninunnennon","んあんいぬんえんおn",0);
+    roman("nnannninnnunnnennno","んあんにんぬんねんの",1);
+    roman("nna nni nnu nne nno","んあ んい んう んえ んお",1);
+    roman("nnna nnni nnnu nnne nnno","んな んに んぬ んね んの",1);
+    roman("nya nyu nyo nyi nye","にゃ にゅ にょ にぃ にぇ",0);
+    roman("nnya nnyu nnyo","んや んゆ んよ",0);
+    roman("nnnya nnnyu nnnyo","んにゃ んにゅ んにょ",0);
+    roman("n'na n'ni n'nu n'ne n'no","んな んに んぬ んね んの",0);
+    roman("n'nya n'nyu n'nyo","んにゃ んにゅ んにょ",0);
+    roman("nynya","nyにゃ",0);roman("nyka","nyか",1);
+    roman("xnnaxnnyaxnn","んなんにゃんん",1);
+    roman("nnanna","んあんあ",0);roman("nnnanna","んなんあ",0);
+    roman("NNNya","んにゃ",0);
+    roman("n日本語nあ","ん日本語んあ",0);
+    /* Mozc's default table intentionally reserves ww until the next key. */
+    roman("ww","ww",0);roman("ww","っ",1);
+    roman("www","www",0);roman("www","www",1);
+    roman("wwww","wwww",0);roman("wwww","wwww",1);
+    roman("wwwe","wっうぇ",0);roman("wwe","っうぇ",1);
     roman("ny","ny",0);roman("nya","にゃ",0);
     roman("n!","ん!",0);roman("n'","ん",0);
     roman("k","k",0);roman("kk","っk",0);
@@ -91,7 +116,7 @@ int main(void) {
     assert(shizc_romaji(limit,output,sizeof(output),1)<0);
     limit[SHIZC_MAX_INPUT-1]=0;
     assert(shizc_romaji(limit,output,sizeof(output),1)==(SHIZC_MAX_INPUT-1)*3);
-    char in_place[64]="konnichiha";
+    char in_place[64]="kon'nichiha";
     assert(shizc_romaji(in_place,in_place,sizeof(in_place),1)>=0 && !strcmp(in_place,"こんにちは"));
     assert(shizc_katakana(in_place,in_place,sizeof(in_place),0)>=0 && !strcmp(in_place,"コンニチハ"));
     /* Independent invariant checks for random malformed UTF-8 and short buffers. */

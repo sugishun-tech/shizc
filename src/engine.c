@@ -49,6 +49,9 @@ struct shizc_engine {
     const unsigned char *keys, *words, *strings, *matrix;
     uint32_t nkeys, nwords, pos, maxkey;
     uint32_t first_byte[257], user_first_byte[257];
+    /* U+3040..U+30FF: kana input can skip the two very broad searches for
+       the common UTF-8 prefix E3 81/82/83. Other scalars keep the generic path. */
+    uint32_t kana_begin[192], kana_end[192];
     UserWord *user;
     size_t nuser, maxuser;
     uint16_t unknown_pos;
@@ -56,6 +59,7 @@ struct shizc_engine {
     size_t node_cap, node_count;
     uint32_t ends[SHIZC_MAX_INPUT];
     uint32_t *best_rid, *best_lid;
+    int64_t *best_lid_cost;
     uint16_t *active_rid, *active_lid;
     size_t active_count, active_lid_count;
     uint64_t work;
@@ -115,6 +119,13 @@ static int validate(shizc_engine *e, char *error, size_t cap) {
         if (last && strcmp(last, text) >= 0) goto invalid;
         last = text; expected += count;
         while (next_byte <= (unsigned char)text[0]) e->first_byte[next_byte++] = i;
+        if (len >= 3 && (unsigned char)text[0] == 0xe3 &&
+            (unsigned char)text[1] >= 0x81 && (unsigned char)text[1] <= 0x83) {
+            unsigned kana = ((unsigned char)text[1] - 0x81u) * 64u +
+                            ((unsigned char)text[2] & 63u);
+            if (!e->kana_end[kana]) e->kana_begin[kana] = i;
+            e->kana_end[kana] = i + 1;
+        }
         if (len > actual_maxkey) actual_maxkey = len;
     }
     while (next_byte <= 256) e->first_byte[next_byte++] = e->nkeys;
@@ -235,9 +246,10 @@ shizc_engine *shizc_engine_open(const char *dictionary, const char *user_diction
     e->unknown_pos = e->pos > 1851 ? 1851 : e->pos > 1 ? 1 : 0;
     e->best_rid = malloc((size_t)e->pos * sizeof *e->best_rid);
     e->best_lid = malloc((size_t)e->pos * sizeof *e->best_lid);
+    e->best_lid_cost = malloc((size_t)e->pos * sizeof *e->best_lid_cost);
     e->active_rid = malloc((size_t)e->pos * sizeof *e->active_rid);
     e->active_lid = malloc((size_t)e->pos * sizeof *e->active_lid);
-    if (!e->best_rid || !e->best_lid || !e->active_rid || !e->active_lid) { message(error, cap, "out of memory"); goto fail; }
+    if (!e->best_rid || !e->best_lid || !e->best_lid_cost || !e->active_rid || !e->active_lid) { message(error, cap, "out of memory"); goto fail; }
     for (uint32_t i = 0; i < e->pos; ++i) e->best_rid[i] = e->best_lid[i] = NONE;
     if (load_user(e, user_dictionary, error, cap)) goto fail;
     return e;
@@ -247,7 +259,7 @@ fail:
 void shizc_engine_close(shizc_engine *e) {
     if (!e) return;
     for (size_t i = 0; i < e->nuser; ++i) { free(e->user[i].key); free(e->user[i].value); }
-    free(e->user); free(e->nodes); free(e->best_rid); free(e->best_lid);
+    free(e->user); free(e->nodes); free(e->best_rid); free(e->best_lid); free(e->best_lid_cost);
     free(e->active_rid); free(e->active_lid);
     free(e->states); free(e->heap);
     if (e->map) munmap(e->map, e->map_size);
@@ -303,11 +315,12 @@ static int add_node(shizc_engine *e, size_t start, size_t end, const char *value
         e->work += e->active_count;
         if (e->work > MAX_TRANSITIONS || prev == NONE) return -1;
         e->best_lid[lid] = prev;
+        e->best_lid_cost[lid] = best;
         e->active_lid[e->active_lid_count++] = lid;
     }
     uint32_t at = (uint32_t)e->node_count++;
     e->nodes[at] = (Node){
-        .value = value, .best = e->nodes[prev].best + connection(e, e->nodes[prev].rid, lid) + word_cost,
+        .value = value, .best = e->best_lid_cost[lid] + word_cost,
         .word_cost = word_cost, .previous = prev, .next_end = e->ends[end],
         .start = (uint16_t)start, .end = (uint16_t)end, .lid = lid, .rid = rid, .value_len = value_len
     };
@@ -320,59 +333,70 @@ static int key_byte(const shizc_engine *e, uint32_t key, size_t depth) {
 }
 static void refine(const shizc_engine *e, uint32_t *lo, uint32_t *hi, size_t depth, int c) {
     uint32_t l = *lo, r = *hi;
-    while (l < r) { uint32_t m = l + (r - l) / 2; if (key_byte(e, m, depth) < c) l = m + 1; else r = m; }
-    *lo = l; r = *hi;
-    while (l < r) { uint32_t m = l + (r - l) / 2; if (key_byte(e, m, depth) <= c) l = m + 1; else r = m; }
-    *hi = l;
+    int first = key_byte(e, l, depth), last = key_byte(e, r - 1, depth);
+    if (c < first || c > last) { *lo = *hi; return; }
+    /* Most continuation bytes have the same value across the entire prefix
+       range. They need neither of the two binary searches. */
+    if (first != c) {
+        while (l < r) { uint32_t m = l + (r - l) / 2; if (key_byte(e, m, depth) < c) l = m + 1; else r = m; }
+        *lo = l;
+    }
+    if (last != c) {
+        r = *hi;
+        while (l < r) { uint32_t m = l + (r - l) / 2; if (key_byte(e, m, depth) <= c) l = m + 1; else r = m; }
+        *hi = l;
+    }
 }
 static int dictionary_nodes(shizc_engine *e, const char *text, size_t length, size_t start) {
     unsigned first_byte = (unsigned char)text[start];
     uint32_t lo = e->first_byte[first_byte], hi = e->first_byte[first_byte + 1];
     size_t max = length - start; if (max > e->maxkey) max = e->maxkey;
-    for (size_t depth = 0; depth < max; ++depth) {
-        if (depth) refine(e, &lo, &hi, depth, (unsigned char)text[start + depth]);
+    size_t initial_depth = 0;
+    if (max >= 3 && first_byte == 0xe3 &&
+        (unsigned char)text[start + 1] >= 0x81 && (unsigned char)text[start + 1] <= 0x83) {
+        unsigned kana = ((unsigned char)text[start + 1] - 0x81u) * 64u +
+                        ((unsigned char)text[start + 2] & 63u);
+        lo = e->kana_begin[kana]; hi = e->kana_end[kana]; initial_depth = 2;
+    }
+    for (size_t depth = initial_depth; depth < max; ++depth) {
+        if (depth != initial_depth) refine(e, &lo, &hi, depth, (unsigned char)text[start + depth]);
         if (lo == hi) break;
         const unsigned char *k = e->keys + (size_t)lo * SHZ_KEY_SIZE;
-        if (shz_u16(k + 12) != depth + 1) continue;
+        size_t key_length = shz_u16(k + 12);
+        if (hi - lo == 1 && key_length > depth + 1) {
+            /* A unique remaining key has no branching prefixes: compare its
+               complete suffix once instead of searching byte by byte. */
+            if (key_length > max || memcmp(e->strings + shz_u32(k) + depth + 1,
+                text + start + depth + 1, key_length - depth - 1)) return 0;
+            depth = key_length - 1;
+        }
+        if (key_length != depth + 1) continue;
         uint32_t first = shz_u32(k + 4), count = shz_u32(k + 8);
         for (uint32_t i = first; i < first + count; ++i) {
             const unsigned char *w = e->words + (size_t)i * SHZ_WORD_SIZE;
             if (add_node(e, start, start + depth + 1, (const char *)e->strings + shz_u32(w),
                          shz_u16(w + 12), shz_u16(w + 8), shz_u16(w + 10), shz_i32(w + 4))) return -1;
         }
+        if (hi - lo == 1) return 0;
     }
     return 0;
 }
-static int user_byte(const UserWord *u, size_t depth) {
-    return depth < u->keylen ? (unsigned char)u->key[depth] : -1;
-}
-static int user_nodes(shizc_engine *e, const char *text, size_t length, size_t start) {
-    if (!e->nuser) return 0;
-    unsigned first = (unsigned char)text[start];
+static int user_nodes(shizc_engine *e, const char *text, size_t length) {
+    /* Explicit registrations are complete-reading shortcuts, not tokens for
+       segmentation. A registered "した" must never occur inside "けした". */
+    if (!e->nuser || length > e->maxuser) return 0;
+    unsigned first = (unsigned char)text[0];
     uint32_t lo = e->user_first_byte[first], hi = e->user_first_byte[first + 1];
-    size_t max = length - start; if (max > e->maxuser) max = e->maxuser;
-    for (size_t depth = 0; depth < max && lo < hi; ++depth) {
-        if (depth) {
-            int c = (unsigned char)text[start + depth];
-            uint32_t left = lo, right = hi;
-            while (left < right) {
-                uint32_t middle = left + (right - left) / 2;
-                if (user_byte(&e->user[middle], depth) < c) left = middle + 1;
-                else right = middle;
-            }
-            lo = left; right = hi;
-            while (left < right) {
-                uint32_t middle = left + (right - left) / 2;
-                if (user_byte(&e->user[middle], depth) <= c) left = middle + 1;
-                else right = middle;
-            }
-            hi = left;
-        }
-        for (uint32_t i = lo; i < hi && e->user[i].keylen == depth + 1; ++i) {
-            UserWord *u = &e->user[i];
-            if (add_node(e, start, start + u->keylen, u->value, u->valuelen,
-                         e->unknown_pos, e->unknown_pos, -2000)) return -1;
-        }
+    while (lo < hi) {
+        uint32_t middle = lo + (hi - lo) / 2;
+        if (strcmp(e->user[middle].key, text) < 0) lo = middle + 1;
+        else hi = middle;
+    }
+    for (size_t i = lo; i < e->nuser && e->user[i].keylen == length &&
+                      !memcmp(e->user[i].key, text, length); ++i) {
+        UserWord *u = &e->user[i];
+        if (add_node(e, 0, length, u->value, u->valuelen,
+                     e->unknown_pos, e->unknown_pos, -2000)) return -1;
     }
     return 0;
 }
@@ -386,21 +410,23 @@ static int build_lattice(shizc_engine *e, const char *text, size_t length) {
     if (room_nodes(e)) return -1;
     e->nodes[0] = (Node){.value = "", .best = 0, .previous = NONE, .next_end = NONE};
     e->node_count = 1; e->ends[0] = 0;
-    size_t positions = 0;
+    size_t positions = 0, ascii_end = 0;
     for (size_t start = 0; start < length;) {
         if (!(positions++ & 15u) && budget_exhausted(e)) return -1;
         size_t width = utf8_width((unsigned char)text[start]);
         if (e->ends[start] != NONE) {
             prepare_position(e, start);
             if (dictionary_nodes(e, text, length, start)) return -1;
-            if (user_nodes(e, text, length, start)) return -1;
+            if (!start && user_nodes(e, text, length)) return -1;
             /* Preserve arbitrary Unicode and ASCII without dropping an input byte. */
             if (add_node(e, start, start + width, text + start, (uint16_t)width,
                          e->unknown_pos, e->unknown_pos, 14000)) return -1;
             if (ascii_word((unsigned char)text[start])) {
-                size_t end = start + 1;
-                while (end < length && ascii_word((unsigned char)text[end])) ++end;
-                if (end > start + 1 && add_node(e, start, end, text + start, (uint16_t)(end - start),
+                if (ascii_end <= start) {
+                    ascii_end = start + 1;
+                    while (ascii_end < length && ascii_word((unsigned char)text[ascii_end])) ++ascii_end;
+                }
+                if (ascii_end > start + 1 && add_node(e, start, ascii_end, text + start, (uint16_t)(ascii_end - start),
                                                e->unknown_pos, e->unknown_pos, 8000)) return -1;
             }
         }
@@ -504,8 +530,7 @@ int shizc_convert(shizc_engine *e, const char *reading, shizc_result *result,
     if (result) result->count = 0;
     if (!e || !reading || !result) { message(error, cap, "invalid conversion argument"); return -1; }
     size_t length = strnlen(reading, SHIZC_MAX_INPUT);
-    if (length == SHIZC_MAX_INPUT || !shizc_utf8_valid(reading, length) ||
-        (length && !shz_valid_text(reading, length))) {
+    if (length == SHIZC_MAX_INPUT || (length && !shz_valid_text(reading, length))) {
         message(error, cap, "input must be UTF-8 text shorter than %d bytes", SHIZC_MAX_INPUT); return -1;
     }
     if (!length) { add_candidate(result, "", 0); return 0; }

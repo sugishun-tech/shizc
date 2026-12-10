@@ -1,13 +1,15 @@
-NORMAL BUILD
-
-dictc: 8 keys, 9 entries, 3 POS, 482 bytes; 0 spelling-correction entries excluded
-dictc: 744003 keys, 1217397 entries, 2672 POS, 75838344 bytes; 60 spelling-correction entries excluded
+Normal tests
+============
+romaji table: 322 Mozc rules; 102768 differential cases passed
+Ran 20 tests in 0.206s
+OK
 dictc: 424 checks passed
 IBus address: 37 cases passed (bounded discovery, FIFO rejection and PID checks under seccomp)
 cli: 109 checks passed
 input: romaji, kana/Latin widths, UTF-8 rejection, boundaries, 200000 transform fuzz cases passed
 session: Mozc Shift/Caps, mixed ASCII/kana editing, candidates, limits, 25000 state transitions passed
-engine: 110737 checks passed
+session editing: 37449 strings, navigation/backspace/end no-op invariants passed
+engine: 124150 checks passed
 NOTE host denies AF_UNIX socket() before shizc; local IPC tested using socketpair().
 PASS IPv4/IPv6/packet/netlink denied; local IPC permitted
 SKIP AF_UNIX socket() permitted at startup
@@ -24,17 +26,21 @@ PASS x32 ABI bypass killed
 sandbox: 11 passed, 1 skipped
 IBus startup: Hello, production RequestName/RegisterComponent, CreateEngine, conversion/commit, remote closure, duplicate-name, registration-error and 5-second stalled-auth timeout cases passed
 GLib/GIO authenticated local D-Bus send/receive/flush/close succeeded under sealed sandbox.
-IBus stress: 1250 commits, 1.352 seconds, RSS before=79392 KiB after=79808 KiB
+IBus stress: 1250 commits, 1.215 seconds, RSS before=79500 KiB after=79816 KiB
 IBus peer: actual methods/signals, 5984 preedits, 1257 commits, 754 lookups, Shift/Caps/password/focus/stress passed under sealed sandbox
 
-ASAN + UBSAN (detect_leaks=0)
-
-dictc: 424 checks passed
+ASan + UBSan tests
+==================
+romaji table: 322 Mozc rules; 102768 differential cases passed
+Ran 20 tests in 0.193s
+OK
 IBus address: 37 cases passed (bounded discovery, FIFO rejection and PID checks under seccomp)
+dictc: 424 checks passed
 cli: 109 checks passed
 input: romaji, kana/Latin widths, UTF-8 rejection, boundaries, 200000 transform fuzz cases passed
 session: Mozc Shift/Caps, mixed ASCII/kana editing, candidates, limits, 25000 state transitions passed
-engine: 110737 checks passed
+session editing: 37449 strings, navigation/backspace/end no-op invariants passed
+engine: 124150 checks passed
 NOTE host denies AF_UNIX socket() before shizc; local IPC tested using socketpair().
 PASS IPv4/IPv6/packet/netlink denied; local IPC permitted
 SKIP AF_UNIX socket() permitted at startup
@@ -51,6 +57,13 @@ PASS x32 ABI bypass killed
 sandbox: 11 passed, 1 skipped
 IBus startup: Hello, production RequestName/RegisterComponent, CreateEngine, conversion/commit, remote closure, duplicate-name, registration-error and 5-second stalled-auth timeout cases passed
 GLib/GIO authenticated local D-Bus send/receive/flush/close succeeded under sealed sandbox.
-IBus ASan live allocations: before=453 KiB after=453 KiB (RSS includes quarantine)
-IBus stress: 1250 commits, 4.606 seconds, RSS before=101096 KiB after=566476 KiB
+IBus ASan live allocations: before=475 KiB after=475 KiB (RSS includes quarantine)
+IBus stress: 1250 commits, 3.806 seconds, RSS before=100372 KiB after=566500 KiB
 IBus peer: actual methods/signals, 5984 preedits, 1257 commits, 754 lookups, Shift/Caps/password/focus/stress passed under sealed sandbox
+
+Optional native daemon test
+===========================
+SKIP: native AF_UNIX socket/bind/connect unavailable: Operation not permitted
+SKIP: real-daemon input test was not run
+
+GCC -fanalyzer: all 8 C translation units compiled, exit 0, no diagnostics. Final input.c rerun also exit 0, no diagnostics.

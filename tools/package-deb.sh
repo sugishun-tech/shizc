@@ -3,10 +3,14 @@ set -eu
 cd "$(dirname "$0")/.."
 arch=$(dpkg --print-architecture)
 case "$arch" in amd64|arm64) ;; *) printf '%s\n' 'shizc supports Debian amd64/arm64 only' >&2; exit 1;; esac
-version=0.1.2
+version=$(sed -n 's/^#define SHIZC_VERSION "\([0-9][0-9.]*\)"$/\1/p' include/shizc.h)
+if [ -z "$version" ]; then printf '%s\n' 'Cannot determine shizc version' >&2; exit 1; fi
 mkdir -p dist
 stage=$(mktemp -d "${TMPDIR:-/tmp}/shizc-package.XXXXXX")
-trap 'rm -rf "$stage"' EXIT HUP INT TERM
+trap 'rm -rf "$stage"' 0
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 make --no-print-directory BUILD=build-package SANITIZE=0 PREFIX=/usr \
     DATADIR=/usr/share/shizc LIBEXECDIR=/usr/libexec \
     CFLAGS="-O3 -g" CPPFLAGS="" LDFLAGS="" DESTDIR="$stage" install

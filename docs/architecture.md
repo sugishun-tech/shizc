@@ -1,4 +1,4 @@
-# shizc 0.1.2 implementation
+# shizc 0.1.3 implementation
 
 ## Scope
 
@@ -29,6 +29,10 @@ is not implemented; shorter phrases can be converted individually.
   address, performs the standard bus handshake/name registration, then seals the
   socket policy. It does not instantiate IBusBus or watch/recreate its bus directory.
 - `dictc`: build-time C dictionary compiler. Not installed as a runtime daemon.
+- `tools/update_mozc_dictionary.py`: manually run Python source-data updater.
+  Pins one official Google/Mozc revision, validates all downloaded files before
+  replacement, and retains provenance and upstream licenses. It is never run by
+  the input engine or by an ordinary build. See dictionary-update.md.
 
 ## Data and performance
 
@@ -46,9 +50,11 @@ checks accidental corruption, not cryptographic authenticity. The dictionary
 must remain immutable while mapped; a malicious concurrent truncation can
 cause SIGBUS. Install it root-owned rather than edit the mapped file in place.
 
-Lookup starts with a first-byte index and progressively narrows a sorted key
-interval. User entries are deduplicated and indexed too, retaining file order
-for equally scored entries with the same reading. The lattice reuses work
+Lookup starts with a first-byte index or a direct kana-character index and
+progressively narrows a sorted key interval. User entries are deduplicated and
+looked up once against the complete reading; they never match internal lattice
+segments. File order is retained for equally scored entries with the same
+reading. The lattice reuses work
 buffers and caches the best predecessor by right POS and left POS; only touched
 POS cache entries are cleared between boundaries. There is no candidate search
 on ordinary keystrokes. No build uses
@@ -64,6 +70,8 @@ dictionary are read-only. The default user dictionary is under
 `$XDG_CONFIG_HOME/shizc/dictionary.tsv`, or `~/.config/shizc/dictionary.tsv`.
 The user dictionary is limited to 4 MiB and 4096 entries. Entries use noun POS
 and a preferred cost; this minimal format has no user-defined POS classes.
+An entry applies only if its reading equals the entire conversion input.
+There is no prefix, suffix, inflection or substring expansion of user entries.
 
 The input limit is 1023 UTF-8 bytes, output 4095 bytes and candidate list 32
 unique strings. Overlong input is rejected while preserving the current
@@ -81,14 +89,21 @@ real-time bound on scheduler delays, page faults or kernel I/O.
 
 Composition records per-byte literal ASCII spans to reproduce Mozc's default
 Shift-to-ASCII behavior without committing an existing Japanese prefix.
+Roman input follows the upstream default table and keeps pending characters
+separate from finalized output. A trailing `n` remains `n` while editing and
+becomes `ん` on Enter/Space; `nn` consumes both letters. Pending ASCII is shown
+at half width in shizc. The generated trie avoids rescanning all rules.
 IBus distinguishes a Shift tap from a Shift+character chord and propagates
 CapsLock. UI objects are retained only for the current context; unchanged
 preedit/candidate/auxiliary UI is not republished on every event. Focus loss
 and password/PIN transitions clear the session and its UI caches.
+Memory erasure uses glibc's `explicit_bzero`, retaining complete erasure while
+avoiding a byte-by-byte volatile loop over the candidate buffers. Kana-to-Latin
+transliteration uses a first-character index instead of scanning every rule.
 
 ## Removed functionality
 
-There are no application-network clients, Google-specific services,
+The input executables have no application-network clients, Google-specific services,
 telemetry/crash upload, update service, URL launchers, external process
 launchers, fortune/dice/calculator commands, emoji/kaomoji special conversion,
 postal lookup, date/time insertion, Unicode-codepoint conversion, usage

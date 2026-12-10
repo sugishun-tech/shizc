@@ -1,31 +1,56 @@
+shizc 0.1.3 amd64 package verification
+
+Package: shizc
+Version: 0.1.3
+Section: utils
+Priority: optional
+Architecture: amd64
+Maintainer: shizc contributors <shizc@localhost>
+Installed-Size: 74420
+Depends: libc6 (>= 2.38), libibus-1.0-5 (>= 1.5.29), libglib2.0-0t64 (>= 2.80), ibus
+Recommends: ibus-gtk, ibus-gtk3, ibus-gtk4, im-config
+Description: Local Japanese input method implemented in C
+ Read-only Mozc dictionary data with a compact C conversion engine,
+ IBus integration and Linux seccomp restrictions. No automatic learning,
+ predictions, telemetry, external tools or network clients.
+
 {
-  "package": "shizc_0.1.2_amd64.deb",
-  "package_bytes": 14320368,
-  "package_sha256": "65906bd381e59ccff48dae3ac4d726ed96dfab93a1406cea90968a2a95d7a19b",
-  "dictionary_sha256": "f74c9611cc679080496b019a315f1c0a3b383bbabf3b48553e500aaf6302437e",
-  "binaries": [
-    {
-      "binary": "usr/bin/shizc",
-      "version": "shizc 0.1.2",
-      "sha256": "8fc29deb09ad5bfecf15eb4896e639398a74b759977833c2b1870bd67472dcc3",
-      "dependencies": [
-        "0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]"
-      ]
-    },
-    {
-      "binary": "usr/libexec/ibus-engine-shizc",
-      "version": "shizc 0.1.2",
-      "sha256": "cff0925a1c9029a428c93ef76ab3ecd44040374f1aaf387eb481dae463a1dbdf",
-      "dependencies": [
-        "0x0000000000000001 (NEEDED)             Shared library: [libibus-1.0.so.5]",
-        "0x0000000000000001 (NEEDED)             Shared library: [libgio-2.0.so.0]",
-        "0x0000000000000001 (NEEDED)             Shared library: [libgobject-2.0.so.0]",
-        "0x0000000000000001 (NEEDED)             Shared library: [libglib-2.0.so.0]",
-        "0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]"
-      ]
-    }
+  "した": [
+    "↓",
+    "👇",
+    "した",
+    "下"
   ],
-  "conversion": "日本語",
-  "xml": "version, name, executable, inherited layout verified",
-  "checks": "same dictionary as original and both test builds; no sanitizer/C++/RPATH dependencies"
+  "けした": [
+    "消した",
+    "けした",
+    "家した",
+    "家下"
+  ],
+  "あした": [
+    "明日",
+    "あした",
+    "芦田",
+    "朝"
+  ],
+  "したい": [
+    "したい",
+    "死体",
+    "下い",
+    "肢体"
+  ],
+  "したした": [
+    "下下",
+    "下した",
+    "した舌",
+    "した下"
+  ]
 }
+
+PASS: package extraction, CLI and IBus --version
+PASS: exact user matches and all six romaji CLI cases
+PASS: dictionary matches tested binary data
+PASS: upstream notices and provenance, README copied exactly
+PASS: IBus XML, default keyboard layout, executable permissions
+PASS: PIE, GNU_RELRO, BIND_NOW, non-executable stack, no RPATH/RUNPATH
+NOT RUN: installation into the host OS or a real desktop session

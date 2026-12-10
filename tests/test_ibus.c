@@ -169,13 +169,13 @@ int main(int argc,char **argv) {
     assert(engine);g_object_ref_sink(engine);
     empty_method("Enable");empty_method("FocusIn");
     type("kan");
-    assert(preedit_visible && !strcmp(last_preedit,"かん"));
+    assert(preedit_visible && !strcmp(last_preedit,"かn"));
     assert(focus_mode==IBUS_ENGINE_PREEDIT_COMMIT);
     assert(!key('a',IBUS_CONTROL_MASK));
     assert(!key('a',IBUS_MOD1_MASK));
     assert(!key('a',IBUS_MOD4_MASK));
     assert(!key('a',IBUS_RELEASE_MASK));
-    assert(!strcmp(last_preedit,"かん"));
+    assert(!strcmp(last_preedit,"かn"));
     assert(key(IBUS_KEY_Return,0));assert(commits==1 && !strcmp(last_commit,"かん"));
     assert(!preedit_visible && !last_preedit[0]);
     type("nihon");assert(key(IBUS_KEY_space,0));
@@ -197,7 +197,7 @@ int main(int argc,char **argv) {
     assert(key(IBUS_KEY_Return,0));assert(commits==3 && !strcmp(last_commit,"gakkou"));
     type("na");assert(!strcmp(last_preedit,"な"));empty_method("Reset");
     assert(!preedit_visible && !last_preedit[0]);
-    type("n");assert(!strcmp(last_preedit,"ん"));
+    type("n");assert(!strcmp(last_preedit,"n"));
     /* Verify the focus contract and state isolation, not daemon-side commit UI. */
     assert(focus_mode==IBUS_ENGINE_PREEDIT_COMMIT);
     empty_method("FocusOut");empty_method("FocusIn");

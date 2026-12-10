@@ -64,7 +64,36 @@ int main(int argc,char **argv) {
     key(SZ_KEY_END,0,0);key(SZ_KEY_ENTER,0,0);
     assert(!strcmp(session->commit,"あう") && !session->length);
     shizc_session_drain(session);assert(!session->commit[0]);
-    type("kan");preedit("かん");key(SZ_KEY_ENTER,0,0);assert(!strcmp(session->commit,"かん"));
+    type("kan");preedit("かn");key(SZ_KEY_ENTER,0,0);assert(!strcmp(session->commit,"かん"));
+    /* Pending n remains editable; nn closes the chunk and consumes both keys.
+     * These cases distinguish Mozc's default table from overlapping nn rules. */
+    const char *roman_cases[][3]={
+        {"n","n","ん"},{"nn","ん","ん"},{"nnn","んn","んん"},
+        {"nnnn","んん","んん"},{"nna","んあ","んあ"},
+        {"nni","んい","んい"},{"nnu","んう","んう"},
+        {"nne","んえ","んえ"},{"nno","んお","んお"},
+        {"nnna","んな","んな"},{"nnni","んに","んに"},
+        {"nnnu","んぬ","んぬ"},{"nnne","んね","んね"},
+        {"nnno","んの","んの"},{"nnya","んや","んや"},
+        {"nnyu","んゆ","んゆ"},{"nnyo","んよ","んよ"},
+        {"nnnya","んにゃ","んにゃ"},{"nnnyu","んにゅ","んにゅ"},
+        {"nnnyo","んにょ","んにょ"},{"n'na","んな","んな"},
+        {"n'nya","んにゃ","んにゃ"},{"naninuneno","なにぬねの","なにぬねの"},
+        {"nyanyunyo","にゃにゅにょ","にゃにゅにょ"}
+    };
+    for(size_t i=0;i<sizeof(roman_cases)/sizeof(roman_cases[0]);++i) {
+        clear();type(roman_cases[i][0]);preedit(roman_cases[i][1]);
+        assert(key(SZ_KEY_ENTER,0,0)==1);
+        assert(!strcmp(session->commit,roman_cases[i][2]));
+    }
+    clear();type("ny");preedit("ny");key(SZ_KEY_BACKSPACE,0,0);preedit("n");
+    type("a");preedit("な");
+    clear();type("n");key(SZ_KEY_RIGHT,0,0);key(SZ_KEY_END,0,0);
+    key(SZ_KEY_DELETE,0,0);type("ya");preedit("にゃ");
+    clear();type("nn");key(SZ_KEY_BACKSPACE,0,0);preedit("");
+    clear();type("n");key(SZ_KEY_F6,0,0);preedit("ん");
+    key(SZ_KEY_ESCAPE,0,0);preedit("n");type("a");preedit("な");
+    clear();type("nAa");preedit("んAa");key(SZ_KEY_SHIFT,0,0);type("na");preedit("んAaな");
     clear();type("nihongo");key(SZ_KEY_F7,0,0);preedit("ニホンゴ");
     key(SZ_KEY_F8,0,0);preedit("ﾆﾎﾝｺﾞ");
     key(SZ_KEY_F6,0,0);preedit("にほんご");
@@ -118,7 +147,7 @@ int main(int argc,char **argv) {
     assert(session->candidates.count>1);
     key(SZ_KEY_SPACE,0,0);assert(session->selected==1);
     key(SZ_KEY_SPACE,0,SZ_MOD_SHIFT);assert(session->selected==0);
-    key(SZ_KEY_ESCAPE,0,0);preedit("にほん");
+    key(SZ_KEY_ESCAPE,0,0);preedit("にほn");
     key(SZ_KEY_SPACE,0,0);
     char selected[SHIZC_MAX_OUTPUT];strcpy(selected,session->preedit);
     key(SZ_KEY_TEXT,'k',0);assert(!strcmp(session->commit,selected));preedit("k");
@@ -130,7 +159,7 @@ int main(int argc,char **argv) {
     assert(key(SZ_KEY_TEXT,'a',SZ_MOD_SUPER)==0);preedit("か");
     clear();type("nihon");
     assert(shizc_session_key(session,NULL,SZ_KEY_SPACE,0,0)==-1);
-    preedit("にほん");assert(session->length>0 && session->mode==SZ_EDIT);
+    preedit("にほn");assert(session->length>0 && session->mode==SZ_EDIT);
     /* Use a hand-constructed list for precise page/number boundary semantics. */
     session->mode=SZ_CONVERTED;session->candidates.count=12;session->selected=0;
     for(size_t i=0;i<12;++i)
@@ -141,9 +170,9 @@ int main(int argc,char **argv) {
     assert(key(SZ_KEY_TEXT,'3',0)==1 && !strcmp(session->commit,"candidate-12"));
     assert(!session->length && session->mode==SZ_EDIT);
     clear();type("n");
-    assert(key(SZ_KEY_TEXT,0xd800,0)==-1);preedit("ん");
-    assert(key(SZ_KEY_TEXT,0x110000,0)==-1);preedit("ん");
-    assert(key(SZ_KEY_TEXT,0,0)==0);preedit("ん");
+    assert(key(SZ_KEY_TEXT,0xd800,0)==-1);preedit("n");
+    assert(key(SZ_KEY_TEXT,0x110000,0)==-1);preedit("n");
+    assert(key(SZ_KEY_TEXT,0,0)==0);preedit("n");
     clear();assert(key(SZ_KEY_TEXT,0x65e5,0)==1);preedit("日");
     assert(key(SZ_KEY_TEXT,0x1f600,0)==1);preedit("日😀");
     key(SZ_KEY_BACKSPACE,0,0);preedit("日");

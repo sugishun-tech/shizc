@@ -1,10 +1,14 @@
-shizc 0.1.1 -> 0.1.2 paired benchmark, 2026-12-10 JST
-Debian 13 amd64, GCC 14.2.0, -O3 + LTO, same host and benchmark source.
-Three alternating old/new runs; conversion=12 cases x 1000, typing=232000 keys per run.
-Candidate count/length checksum is not a full output hash.
-Internal function timings exclude graphical IBus/compositor latency. Not a Mozc benchmark.
+Same benchmark sources, GCC 14.2 -O3 + LTO, same dictionary. Alternating runs. CPU affinity=0
 
-0.1.1 conversion run 1
+round=1 version=old kind=input
+full_width_ascii_512_bytes_us=4.706
+romaji_512_bytes_us=4.414
+kana_to_latin_us=45.058
+typing_us_per_key=1.339 events=232000 checksum=32364000
+session_reset_us=41.014
+type_nihongo_and_commit_us=41.099 checksum=32484000
+
+round=1 version=old kind=convert
 にほんご	日本語
 きょうはいいてんきです	今日はいい天気です
 わたしはぷろぐらまーです	私はプログラマーです
@@ -17,9 +21,17 @@ Internal function timings exclude graphical IBus/compositor latency. Not a Mozc 
 おつかれさまでした	お疲れ様でした
 きかいがくしゅうとじんこうちのう	機械学習と人工知能
 このぷろぐらむはつうしんしません	このプログラムは通信しません
-samples=12000 startup_ms=222.438 mean_ms=0.090463 p50_ms=0.082173 p95_ms=0.146661 p99_ms=0.250697 max_ms=9.571870 checksum=669000
+samples=12000 startup_ms=131.153 mean_ms=0.064944 p50_ms=0.061432 p95_ms=0.100882 p99_ms=0.131468 max_ms=2.118373 checksum=669000
 
-0.1.1 conversion run 2
+round=1 version=new kind=input
+full_width_ascii_512_bytes_us=0.982
+romaji_512_bytes_us=3.814
+kana_to_latin_us=1.598
+typing_us_per_key=0.829 events=232000 checksum=32364000
+session_reset_us=1.261
+type_nihongo_and_commit_us=2.209 checksum=32484000
+
+round=1 version=new kind=convert
 にほんご	日本語
 きょうはいいてんきです	今日はいい天気です
 わたしはぷろぐらまーです	私はプログラマーです
@@ -32,9 +44,17 @@ samples=12000 startup_ms=222.438 mean_ms=0.090463 p50_ms=0.082173 p95_ms=0.14666
 おつかれさまでした	お疲れ様でした
 きかいがくしゅうとじんこうちのう	機械学習と人工知能
 このぷろぐらむはつうしんしません	このプログラムは通信しません
-samples=12000 startup_ms=140.655 mean_ms=0.090426 p50_ms=0.083315 p95_ms=0.152880 p99_ms=0.240522 max_ms=1.610258 checksum=669000
+samples=12000 startup_ms=140.695 mean_ms=0.068366 p50_ms=0.057527 p95_ms=0.114432 p99_ms=0.239192 max_ms=8.572472 checksum=669000
 
-0.1.1 conversion run 3
+round=2 version=new kind=input
+full_width_ascii_512_bytes_us=1.141
+romaji_512_bytes_us=4.469
+kana_to_latin_us=1.735
+typing_us_per_key=0.817 events=232000 checksum=32364000
+session_reset_us=1.314
+type_nihongo_and_commit_us=2.257 checksum=32484000
+
+round=2 version=new kind=convert
 にほんご	日本語
 きょうはいいてんきです	今日はいい天気です
 わたしはぷろぐらまーです	私はプログラマーです
@@ -47,24 +67,17 @@ samples=12000 startup_ms=140.655 mean_ms=0.090426 p50_ms=0.083315 p95_ms=0.15288
 おつかれさまでした	お疲れ様でした
 きかいがくしゅうとじんこうちのう	機械学習と人工知能
 このぷろぐらむはつうしんしません	このプログラムは通信しません
-samples=12000 startup_ms=138.091 mean_ms=0.090260 p50_ms=0.082344 p95_ms=0.139881 p99_ms=0.223877 max_ms=5.122363 checksum=669000
+samples=12000 startup_ms=133.816 mean_ms=0.066878 p50_ms=0.058408 p95_ms=0.117448 p99_ms=0.221635 max_ms=1.969320 checksum=669000
 
-0.1.1 input run 1
-full_width_ascii_512_bytes_us=464.482
-romaji_512_bytes_us=5.198
-typing_us_per_key=3.997 events=232000 checksum=31134000
+round=2 version=old kind=input
+full_width_ascii_512_bytes_us=4.889
+romaji_512_bytes_us=4.577
+kana_to_latin_us=46.083
+typing_us_per_key=1.364 events=232000 checksum=32364000
+session_reset_us=40.700
+type_nihongo_and_commit_us=45.134 checksum=32484000
 
-0.1.1 input run 2
-full_width_ascii_512_bytes_us=442.434
-romaji_512_bytes_us=4.910
-typing_us_per_key=4.226 events=232000 checksum=31134000
-
-0.1.1 input run 3
-full_width_ascii_512_bytes_us=424.951
-romaji_512_bytes_us=4.839
-typing_us_per_key=4.004 events=232000 checksum=31134000
-
-0.1.2 conversion run 1
+round=2 version=old kind=convert
 にほんご	日本語
 きょうはいいてんきです	今日はいい天気です
 わたしはぷろぐらまーです	私はプログラマーです
@@ -77,9 +90,17 @@ typing_us_per_key=4.004 events=232000 checksum=31134000
 おつかれさまでした	お疲れ様でした
 きかいがくしゅうとじんこうちのう	機械学習と人工知能
 このぷろぐらむはつうしんしません	このプログラムは通信しません
-samples=12000 startup_ms=166.686 mean_ms=0.067448 p50_ms=0.062684 p95_ms=0.108914 p99_ms=0.163336 max_ms=1.516648 checksum=669000
+samples=12000 startup_ms=133.547 mean_ms=0.077676 p50_ms=0.063146 p95_ms=0.124388 p99_ms=0.261806 max_ms=3.971239 checksum=669000
 
-0.1.2 conversion run 2
+round=3 version=old kind=input
+full_width_ascii_512_bytes_us=5.130
+romaji_512_bytes_us=4.212
+kana_to_latin_us=43.049
+typing_us_per_key=1.357 events=232000 checksum=32364000
+session_reset_us=40.399
+type_nihongo_and_commit_us=42.496 checksum=32484000
+
+round=3 version=old kind=convert
 にほんご	日本語
 きょうはいいてんきです	今日はいい天気です
 わたしはぷろぐらまーです	私はプログラマーです
@@ -92,9 +113,17 @@ samples=12000 startup_ms=166.686 mean_ms=0.067448 p50_ms=0.062684 p95_ms=0.10891
 おつかれさまでした	お疲れ様でした
 きかいがくしゅうとじんこうちのう	機械学習と人工知能
 このぷろぐらむはつうしんしません	このプログラムは通信しません
-samples=12000 startup_ms=166.477 mean_ms=0.074036 p50_ms=0.063606 p95_ms=0.128193 p99_ms=0.254053 max_ms=2.174168 checksum=669000
+samples=12000 startup_ms=130.545 mean_ms=0.066974 p50_ms=0.062464 p95_ms=0.107442 p99_ms=0.158669 max_ms=1.100606 checksum=669000
 
-0.1.2 conversion run 3
+round=3 version=new kind=input
+full_width_ascii_512_bytes_us=1.010
+romaji_512_bytes_us=3.949
+kana_to_latin_us=1.687
+typing_us_per_key=0.794 events=232000 checksum=32364000
+session_reset_us=1.281
+type_nihongo_and_commit_us=2.233 checksum=32484000
+
+round=3 version=new kind=convert
 にほんご	日本語
 きょうはいいてんきです	今日はいい天気です
 わたしはぷろぐらまーです	私はプログラマーです
@@ -107,19 +136,178 @@ samples=12000 startup_ms=166.477 mean_ms=0.074036 p50_ms=0.063606 p95_ms=0.12819
 おつかれさまでした	お疲れ様でした
 きかいがくしゅうとじんこうちのう	機械学習と人工知能
 このぷろぐらむはつうしんしません	このプログラムは通信しません
-samples=12000 startup_ms=143.489 mean_ms=0.067085 p50_ms=0.062354 p95_ms=0.109625 p99_ms=0.164569 max_ms=1.395264 checksum=669000
+samples=12000 startup_ms=146.868 mean_ms=0.062074 p50_ms=0.057128 p95_ms=0.097591 p99_ms=0.152425 max_ms=1.985416 checksum=669000
 
-0.1.2 input run 1
-full_width_ascii_512_bytes_us=4.770
-romaji_512_bytes_us=4.112
-typing_us_per_key=1.430 events=232000 checksum=31134000
+round=4 version=new kind=input
+full_width_ascii_512_bytes_us=1.037
+romaji_512_bytes_us=3.993
+kana_to_latin_us=1.716
+typing_us_per_key=0.806 events=232000 checksum=32364000
+session_reset_us=1.258
+type_nihongo_and_commit_us=2.222 checksum=32484000
 
-0.1.2 input run 2
-full_width_ascii_512_bytes_us=4.780
-romaji_512_bytes_us=3.913
-typing_us_per_key=1.468 events=232000 checksum=31134000
+round=4 version=new kind=convert
+にほんご	日本語
+きょうはいいてんきです	今日はいい天気です
+わたしはぷろぐらまーです	私はプログラマーです
+とうきょうとっきょきょかきょく	東京特許許可局
+あしたかいぎがあります	明日会議があります
+へんかんそくどをけんしょうする	変換速度を検証する
+でんしけいさんき	電子計算機
+すもももももももものうち	李もも桃もものうち
+ありがとう	ありがとう
+おつかれさまでした	お疲れ様でした
+きかいがくしゅうとじんこうちのう	機械学習と人工知能
+このぷろぐらむはつうしんしません	このプログラムは通信しません
+samples=12000 startup_ms=141.446 mean_ms=0.063401 p50_ms=0.057308 p95_ms=0.103158 p99_ms=0.176195 max_ms=1.637726 checksum=669000
 
-0.1.2 input run 3
-full_width_ascii_512_bytes_us=5.244
-romaji_512_bytes_us=4.723
-typing_us_per_key=1.555 events=232000 checksum=31134000
+round=4 version=old kind=input
+full_width_ascii_512_bytes_us=4.841
+romaji_512_bytes_us=5.580
+kana_to_latin_us=46.671
+typing_us_per_key=1.576 events=232000 checksum=32364000
+session_reset_us=43.174
+type_nihongo_and_commit_us=42.872 checksum=32484000
+
+round=4 version=old kind=convert
+にほんご	日本語
+きょうはいいてんきです	今日はいい天気です
+わたしはぷろぐらまーです	私はプログラマーです
+とうきょうとっきょきょかきょく	東京特許許可局
+あしたかいぎがあります	明日会議があります
+へんかんそくどをけんしょうする	変換速度を検証する
+でんしけいさんき	電子計算機
+すもももももももものうち	李もも桃もものうち
+ありがとう	ありがとう
+おつかれさまでした	お疲れ様でした
+きかいがくしゅうとじんこうちのう	機械学習と人工知能
+このぷろぐらむはつうしんしません	このプログラムは通信しません
+samples=12000 startup_ms=149.579 mean_ms=0.076707 p50_ms=0.062865 p95_ms=0.127321 p99_ms=0.266992 max_ms=10.428522 checksum=669000
+
+round=5 version=old kind=input
+full_width_ascii_512_bytes_us=5.202
+romaji_512_bytes_us=4.523
+kana_to_latin_us=42.898
+typing_us_per_key=1.404 events=232000 checksum=32364000
+session_reset_us=43.184
+type_nihongo_and_commit_us=42.662 checksum=32484000
+
+round=5 version=old kind=convert
+にほんご	日本語
+きょうはいいてんきです	今日はいい天気です
+わたしはぷろぐらまーです	私はプログラマーです
+とうきょうとっきょきょかきょく	東京特許許可局
+あしたかいぎがあります	明日会議があります
+へんかんそくどをけんしょうする	変換速度を検証する
+でんしけいさんき	電子計算機
+すもももももももものうち	李もも桃もものうち
+ありがとう	ありがとう
+おつかれさまでした	お疲れ様でした
+きかいがくしゅうとじんこうちのう	機械学習と人工知能
+このぷろぐらむはつうしんしません	このプログラムは通信しません
+samples=12000 startup_ms=129.761 mean_ms=0.066892 p50_ms=0.061963 p95_ms=0.104467 p99_ms=0.144217 max_ms=2.052441 checksum=669000
+
+round=5 version=new kind=input
+full_width_ascii_512_bytes_us=1.098
+romaji_512_bytes_us=4.162
+kana_to_latin_us=1.785
+typing_us_per_key=0.797 events=232000 checksum=32364000
+session_reset_us=1.342
+type_nihongo_and_commit_us=2.181 checksum=32484000
+
+round=5 version=new kind=convert
+にほんご	日本語
+きょうはいいてんきです	今日はいい天気です
+わたしはぷろぐらまーです	私はプログラマーです
+とうきょうとっきょきょかきょく	東京特許許可局
+あしたかいぎがあります	明日会議があります
+へんかんそくどをけんしょうする	変換速度を検証する
+でんしけいさんき	電子計算機
+すもももももももものうち	李もも桃もものうち
+ありがとう	ありがとう
+おつかれさまでした	お疲れ様でした
+きかいがくしゅうとじんこうちのう	機械学習と人工知能
+このぷろぐらむはつうしんしません	このプログラムは通信しません
+samples=12000 startup_ms=134.084 mean_ms=0.062959 p50_ms=0.057016 p95_ms=0.107132 p99_ms=0.156655 max_ms=2.931550 checksum=669000
+
+Final input rerun, matching full compiler hardening flags for both versions. The following input rows supersede preceding input rows.
+
+round=1 version=old kind=input
+full_width_ascii_512_bytes_us=4.837
+romaji_512_bytes_us=4.262
+kana_to_latin_us=43.661
+typing_us_per_key=1.410 events=232000 checksum=32364000
+session_reset_us=41.741
+type_nihongo_and_commit_us=46.504 checksum=32484000
+
+round=1 version=new kind=input
+full_width_ascii_512_bytes_us=1.018
+romaji_512_bytes_us=3.847
+kana_to_latin_us=1.594
+typing_us_per_key=0.778 events=232000 checksum=32364000
+session_reset_us=1.326
+type_nihongo_and_commit_us=2.279 checksum=32484000
+
+round=2 version=new kind=input
+full_width_ascii_512_bytes_us=1.025
+romaji_512_bytes_us=3.888
+kana_to_latin_us=1.670
+typing_us_per_key=0.781 events=232000 checksum=32364000
+session_reset_us=1.290
+type_nihongo_and_commit_us=2.192 checksum=32484000
+
+round=2 version=old kind=input
+full_width_ascii_512_bytes_us=4.489
+romaji_512_bytes_us=4.043
+kana_to_latin_us=42.596
+typing_us_per_key=1.348 events=232000 checksum=32364000
+session_reset_us=40.388
+type_nihongo_and_commit_us=41.193 checksum=32484000
+
+round=3 version=old kind=input
+full_width_ascii_512_bytes_us=4.522
+romaji_512_bytes_us=4.047
+kana_to_latin_us=42.228
+typing_us_per_key=1.420 events=232000 checksum=32364000
+session_reset_us=40.229
+type_nihongo_and_commit_us=43.992 checksum=32484000
+
+round=3 version=new kind=input
+full_width_ascii_512_bytes_us=1.007
+romaji_512_bytes_us=4.133
+kana_to_latin_us=1.822
+typing_us_per_key=0.821 events=232000 checksum=32364000
+session_reset_us=1.312
+type_nihongo_and_commit_us=2.384 checksum=32484000
+
+round=4 version=new kind=input
+full_width_ascii_512_bytes_us=1.050
+romaji_512_bytes_us=4.259
+kana_to_latin_us=1.634
+typing_us_per_key=0.915 events=232000 checksum=32364000
+session_reset_us=1.555
+type_nihongo_and_commit_us=2.311 checksum=32484000
+
+round=4 version=old kind=input
+full_width_ascii_512_bytes_us=4.564
+romaji_512_bytes_us=4.074
+kana_to_latin_us=42.753
+typing_us_per_key=1.362 events=232000 checksum=32364000
+session_reset_us=40.376
+type_nihongo_and_commit_us=41.580 checksum=32484000
+
+round=5 version=old kind=input
+full_width_ascii_512_bytes_us=4.612
+romaji_512_bytes_us=4.040
+kana_to_latin_us=42.264
+typing_us_per_key=1.437 events=232000 checksum=32364000
+session_reset_us=41.451
+type_nihongo_and_commit_us=42.746 checksum=32484000
+
+round=5 version=new kind=input
+full_width_ascii_512_bytes_us=1.027
+romaji_512_bytes_us=4.003
+kana_to_latin_us=1.672
+typing_us_per_key=0.792 events=232000 checksum=32364000
+session_reset_us=1.338
+type_nihongo_and_commit_us=2.333 checksum=32484000

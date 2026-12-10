@@ -1,16 +1,18 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: shizc
-Source: User-supplied Mozc archive; independent C implementation.
+Source: https://github.com/google/mozc (dictionary and romanization data)
+ Independent C implementation; see data/upstream/manifest.json for provenance.
 
 Files: *
 Copyright: 2026 shizc contributors
 License: BSD-3-Clause
  Full license text is in /usr/share/doc/shizc/LICENSE.
 
-Files: data/dictionary*.txt data/connection.txt src/romaji_table.inc src/latin_table.inc
-Copyright: 2010-2018 Google Inc. and contributors
+Files: data/dictionary*.txt data/connection.txt data/*romanji*.tsv data/upstream/* src/romaji_table.inc src/latin_table.inc
+Copyright: 2010-2026 Google Inc./Google LLC and contributors
  2000-2003 Nara Institute of Science and Technology
  ICOT contributors
 License: BSD-3-Clause and NAIST and ICOT and public-domain
  Full upstream notices, license text and warranty disclaimers are retained
- in /usr/share/doc/shizc/LICENSE.mozc and LICENSE.mozc in the source archive.
+ in /usr/share/doc/shizc/LICENSE.mozc and /usr/share/doc/shizc/upstream/.
+ The source archive includes the same notices in LICENSE.mozc and data/upstream/.

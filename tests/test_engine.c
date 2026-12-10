@@ -33,6 +33,13 @@ static int has(const shizc_result *r, const char *s) {
     for (size_t i = 0; i < r->count; ++i) if (!strcmp(r->items[i].text, s)) return 1;
     return 0;
 }
+static void same_results(const shizc_result *a, const shizc_result *b) {
+    CHECK(a->count == b->count);
+    for (size_t i = 0; i < a->count; ++i) {
+        CHECK(!strcmp(a->items[i].text, b->items[i].text));
+        CHECK(a->items[i].cost == b->items[i].cost);
+    }
+}
 static void check_results(const shizc_result *r, const char *reading) {
     CHECK(r->count >= 1 && r->count <= SHIZC_MAX_CANDIDATES);
     CHECK(has(r, reading));
@@ -99,22 +106,50 @@ static void user_index_tests(const char *path) {
     }
     shizc_engine_close(e);
     fd = open(user, O_WRONLY | O_TRUNC); CHECK(fd >= 0);
-    for (unsigned i = 0; i < 4096; ++i) write_all(fd, "あ\t亜\n", strlen("あ\t亜\n"));
+    for (unsigned i = 0; i < 4096; ++i) write_all(fd, "あ\t🧪-only\n", strlen("あ\t🧪-only\n"));
     CHECK(close(fd) == 0);
     e = shizc_engine_open(path, user, error, sizeof error); CHECK(e);
-    char reading[301], expected[301];
+    char reading[301];
     for (size_t i = 0; i < 100; ++i) {
-        memcpy(reading + 3 * i, "あ", 3); memcpy(expected + 3 * i, "亜", 3);
+        memcpy(reading + 3 * i, "あ", 3);
     }
-    reading[300] = expected[300] = 0;
-    /* Reimported duplicate words must not exhaust the lattice after 32 chars. */
+    reading[300] = 0;
+    /* Reimported duplicate words are deduplicated. A repeated reading cannot
+       introduce an exact-only user shortcut at any of its 100 boundaries. */
+    CHECK(shizc_convert(e, "あ", r, error, sizeof error) == 0);
+    CHECK(has(r, "🧪-only"));
     CHECK(shizc_convert(e, reading, r, error, sizeof error) == 0);
-    CHECK(!strcmp(r->items[0].text, expected)); check_results(r, reading);
+    for (size_t i = 0; i < r->count; ++i) CHECK(!strstr(r->items[i].text, "🧪-only"));
+    check_results(r, reading);
     shizc_engine_close(e);
     fd = open(user, O_WRONLY | O_APPEND); CHECK(fd >= 0);
     write_all(fd, "あ\t亜\n", strlen("あ\t亜\n")); CHECK(close(fd) == 0);
     CHECK(shizc_engine_open(path, user, error, sizeof error) == NULL);
     CHECK(error[0]); CHECK(unlink(user) == 0); free(r);
+}
+static void user_exact_tests(const char *path) {
+    char error[256], user[] = "/tmp/shizc-user-exact-XXXXXX";
+    int fd = mkstemp(user); CHECK(fd >= 0);
+    const char *entries = "した\t↓\nした\t👇\nした\t↓\n"
+                          "ねこ\t🐈-only\na\tASCII-only\nにゃ\tNyA-only\n";
+    write_all(fd, entries, strlen(entries)); CHECK(close(fd) == 0);
+    shizc_engine *base = shizc_engine_open(path, NULL, error, sizeof error); CHECK(base);
+    shizc_engine *exact = shizc_engine_open(path, user, error, sizeof error); CHECK(exact);
+    shizc_result *a = calloc(1, sizeof *a), *b = calloc(1, sizeof *b); CHECK(a && b);
+    CHECK(shizc_convert(exact, "した", a, error, sizeof error) == 0);
+    CHECK(has(a, "↓") && has(a, "👇")); check_results(a, "した");
+    const char *readings[] = {"し", "けした", "したい", "あした", "したした", "けしたい",
+        "あしたけした", "したねこ", "ねこした", "aしたb", " した", "した ", "シタ",
+        "SHITA", "した。", "けし", "ねこです", "にゃにゃ", "あにゃ", "nyanya", "aa", "ab", "_a",
+        "x", "あ", "あい", "えあ", "", "😀した😀"};
+    for (size_t i = 0; i < sizeof readings / sizeof *readings; ++i) {
+        CHECK(shizc_convert(base, readings[i], a, error, sizeof error) == 0);
+        CHECK(shizc_convert(exact, readings[i], b, error, sizeof error) == 0);
+        same_results(a, b); check_results(b, readings[i]);
+    }
+    CHECK(shizc_convert(exact, "a", a, error, sizeof error) == 0); CHECK(has(a, "ASCII-only"));
+    CHECK(shizc_convert(exact, "にゃ", a, error, sizeof error) == 0); CHECK(has(a, "NyA-only"));
+    free(a); free(b); shizc_engine_close(base); shizc_engine_close(exact); CHECK(unlink(user) == 0);
 }
 static void deadline_tests(const char *path) {
     char error[256];
@@ -211,7 +246,8 @@ static void fixture_tests(const char *path) {
     CHECK(shizc_engine_open(path, user, error, sizeof error) == NULL);
     unlink(user);
     CHECK(shizc_engine_open(path, user, error, sizeof error) == NULL);
-    free(r); shizc_engine_close(e); corruption_tests(path); user_index_tests(path); deadline_tests(path);
+    free(r); shizc_engine_close(e); corruption_tests(path); user_index_tests(path);
+    user_exact_tests(path); deadline_tests(path);
 }
 int main(int argc, char **argv) {
     if (argc < 2) { fprintf(stderr, "usage: test_engine DICTIONARY.dat [FIXTURE.dat]\n"); return 2; }
@@ -235,6 +271,7 @@ int main(int argc, char **argv) {
     CHECK(shizc_convert(e, NULL, r, error, sizeof error) == -1);
     CHECK(shizc_convert(e, "x", NULL, error, sizeof error) == -1);
     free(r); shizc_engine_close(e);
+    user_exact_tests(argv[1]);
     if (argc > 2) fixture_tests(argv[2]);
     branching_limit_test();
     printf("engine: %u checks passed\n", checks); return 0;

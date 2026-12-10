@@ -6,6 +6,7 @@ DATADIR ?= $(PREFIX)/share/shizc
 LIBEXECDIR ?= $(PREFIX)/libexec
 BUILD ?= build
 PKG_CONFIG ?= pkg-config
+PYTHON ?= python3
 override CPPFLAGS += -Iinclude -Isrc -D_FORTIFY_SOURCE=3 -DSHIZC_DATA_DIR='"$(DATADIR)"' -DSHIZC_LIBEXEC_DIR='"$(LIBEXECDIR)"' -DSHIZC_ICON='"$(PREFIX)/share/icons/hicolor/scalable/apps/shizc.svg"'
 CFLAGS ?= -O3 -g
 override CFLAGS += -std=c17 -Wall -Wextra -Wpedantic -Wformat=2 -Wshadow -Wstrict-prototypes -fstack-protector-strong -fPIE -fno-common
@@ -19,12 +20,12 @@ override LDFLAGS += -flto
 endif
 IBUS_CFLAGS = $(shell $(PKG_CONFIG) --cflags ibus-1.0 2>/dev/null)
 IBUS_LIBS = $(shell $(PKG_CONFIG) --libs ibus-1.0 2>/dev/null)
-CONFIG_TARGETS := shizc ibus-engine-shizc dictc test_input test_session test_engine test_sandbox test_cli test_dictc bench bench_input test_gio_sandbox test_ibus test_ibus_address test_startup test_real_ibus
+CONFIG_TARGETS := shizc ibus-engine-shizc dictc test_input test_session test_session_edit test_engine test_sandbox test_cli test_dictc bench bench_input test_gio_sandbox test_ibus test_ibus_address test_startup test_real_ibus
 $(addprefix $(BUILD)/,$(CONFIG_TARGETS)): $(BUILD)/build.config
 CORE := $(BUILD)/engine.o $(BUILD)/input.o
 RUNTIME := $(CORE) $(BUILD)/sandbox.o
 DICT_TEXT := $(sort $(wildcard data/dictionary[0-9][0-9].txt))
-.PHONY: all core ibus check check-core check-sanitize check-integration check-desktop benchmark clean install uninstall deb FORCE
+.PHONY: all core ibus check check-core check-scripts check-sanitize check-integration check-desktop benchmark clean install uninstall deb update-dictionary FORCE
 all: core ibus
 define BUILD_CONFIGURATION
 CC=$(CC)
@@ -64,6 +65,8 @@ $(BUILD)/test_input: tests/test_input.c $(BUILD)/input.o | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c %.o,$^) $(LDFLAGS) -o $@
 $(BUILD)/test_session: tests/test_session.c $(BUILD)/session.o $(CORE) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c %.o,$^) $(LDFLAGS) -o $@
+$(BUILD)/test_session_edit: tests/test_session_edit.c $(BUILD)/session.o $(CORE) | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c %.o,$^) $(LDFLAGS) -o $@
 $(BUILD)/test_dictc: tests/test_dictc.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c,$^) $(LDFLAGS) -o $@
 $(BUILD)/test_cli: tests/test_cli.c | $(BUILD)
@@ -81,11 +84,12 @@ benchmark: $(BUILD)/bench $(BUILD)/bench_input $(BUILD)/shizc.dat
 	$(BUILD)/bench_input
 $(BUILD)/fixture.dat: $(BUILD)/dictc tests/fixtures/connection.txt tests/fixtures/dictionary.txt
 	$(BUILD)/dictc $@ tests/fixtures/connection.txt tests/fixtures/dictionary.txt
-check-core: $(BUILD)/test_dictc $(BUILD)/test_cli $(BUILD)/shizc $(BUILD)/fixture.dat $(BUILD)/test_input $(BUILD)/test_session $(BUILD)/test_engine $(BUILD)/test_sandbox $(BUILD)/shizc.dat
+check-core: $(BUILD)/test_dictc $(BUILD)/test_cli $(BUILD)/shizc $(BUILD)/fixture.dat $(BUILD)/test_input $(BUILD)/test_session $(BUILD)/test_session_edit $(BUILD)/test_engine $(BUILD)/test_sandbox $(BUILD)/shizc.dat
 	$(BUILD)/test_dictc $(BUILD)/dictc
 	$(BUILD)/test_cli $(BUILD)/shizc $(BUILD)/shizc.dat
 	$(BUILD)/test_input
 	$(BUILD)/test_session $(BUILD)/shizc.dat
+	$(BUILD)/test_session_edit
 	$(BUILD)/test_engine $(BUILD)/shizc.dat $(BUILD)/fixture.dat
 	$(BUILD)/test_sandbox
 $(BUILD)/test_gio_sandbox: tests/test_gio_sandbox.c $(BUILD)/sandbox.o | $(BUILD)
@@ -105,7 +109,14 @@ check-integration: $(BUILD)/test_gio_sandbox $(BUILD)/test_ibus $(BUILD)/test_ib
 	$(BUILD)/test_startup $(BUILD)/shizc.dat
 	$(BUILD)/test_gio_sandbox
 	$(BUILD)/test_ibus $(BUILD)/shizc.dat
-check: check-core check-integration
+check-scripts:
+	$(PYTHON) tools/generate_romaji.py --check
+	$(PYTHON) tools/generate_romaji.py --reverse --check
+	$(PYTHON) tests/test_romaji_table.py
+	$(PYTHON) -m unittest discover -s tests -p 'test_update_mozc_dictionary.py'
+check: check-core check-integration check-scripts
+update-dictionary:
+	$(PYTHON) tools/update_mozc_dictionary.py
 check-desktop: $(BUILD)/test_real_ibus $(BUILD)/ibus-engine-shizc $(BUILD)/shizc.dat
 	@status=0; sh tests/test_desktop.sh $(BUILD)/test_real_ibus $(BUILD)/ibus-engine-shizc $(BUILD)/shizc.dat || status=$$?; \
 	if [ "$$status" -eq 77 ]; then printf '%s\n' 'SKIP: real-daemon input test was not run'; else exit "$$status"; fi
@@ -120,14 +131,18 @@ install: all
 	chmod 0644 $(DESTDIR)$(PREFIX)/share/ibus/component/shizc.xml
 	install -m 0644 assets/shizc.svg assets/shizc-symbolic.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/
 	install -m 0644 LICENSE NOTICE LICENSE.mozc README.md docs/security.md docs/architecture.md docs/data-format.md docs/verification.md $(DESTDIR)$(PREFIX)/share/doc/shizc/
+	install -d $(DESTDIR)$(PREFIX)/share/doc/shizc/upstream
+	install -m 0644 data/upstream/* $(DESTDIR)$(PREFIX)/share/doc/shizc/upstream/
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/shizc $(DESTDIR)$(LIBEXECDIR)/ibus-engine-shizc $(DESTDIR)$(PREFIX)/share/ibus/component/shizc.xml $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/shizc.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/shizc-symbolic.svg
 	rm -f $(DESTDIR)$(DATADIR)/shizc.dat
 	rmdir $(DESTDIR)$(DATADIR) 2>/dev/null || true
 	rm -f $(addprefix $(DESTDIR)$(PREFIX)/share/doc/shizc/,LICENSE NOTICE LICENSE.mozc README.md security.md architecture.md data-format.md verification.md)
+	rm -f $(DESTDIR)$(PREFIX)/share/doc/shizc/upstream/*
+	rmdir $(DESTDIR)$(PREFIX)/share/doc/shizc/upstream 2>/dev/null || true
 	rmdir $(DESTDIR)$(PREFIX)/share/doc/shizc 2>/dev/null || true
 deb:
-	sh tools/package-deb.sh
+	+sh tools/package-deb.sh
 clean:
 	rm -rf build build-sanitize build-package stage dist
 -include $(wildcard $(BUILD)/*.d)

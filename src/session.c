@@ -1,12 +1,15 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
+#define _DEFAULT_SOURCE
 #include "session.h"
 #include "shizc_input.h"
 #include <stdio.h>
 #include <string.h>
 
 static void erase(void *memory, size_t length) {
-    volatile unsigned char *p=memory;
-    while(length--) *p++=0;
+    /* Debian/glibc guarantees this wipe is not optimized away. Its optimized
+     * memory clearing avoids a byte-at-a-time loop over the 128 KiB list on
+     * every commit/reset, while retaining the complete erasure guarantee. */
+    explicit_bzero(memory,length);
 }
 static size_t chars(const char *s) {
     size_t n=0;
@@ -49,7 +52,8 @@ static void clear_preedit(shizc_session *s) {
  * after typing Shift+A, subsequent lowercase letters must also remain ASCII.
  * Optional output flags preserve that distinction when editing visible text. */
 static int compose(const char *raw,const unsigned char *literal,size_t length,
-                   char *output,size_t capacity,unsigned char *output_literal) {
+                   char *output,size_t capacity,unsigned char *output_literal,
+                   int finalize) {
     size_t used=0;
     if(!capacity) return -1;
     for(size_t start=0;start<length;) {
@@ -60,7 +64,9 @@ static int compose(const char *raw,const unsigned char *literal,size_t length,
         const char *text=raw+start;
         if(!literal[start]) {
             memcpy(part,text,n);part[n]='\0';
-            int result=shizc_romaji(part,rendered,sizeof(rendered),1);
+            /* A following literal run closes the roman composition. The last
+             * run stays pending until Space/Enter, as in Mozc (n -> na/nya). */
+            int result=shizc_romaji(part,rendered,sizeof(rendered),finalize || end<length);
             if(result<0 || shizc_hiragana(rendered,rendered,sizeof(rendered))<0) return -1;
             n=strlen(rendered);text=rendered;
         }
@@ -84,11 +90,11 @@ static int refresh(shizc_session *s) {
         return 0;
     }
     if(s->mode==SZ_EDIT) {
-        n=compose(s->raw,s->literal,s->length,s->preedit,sizeof(s->preedit),NULL);
+        n=compose(s->raw,s->literal,s->length,s->preedit,sizeof(s->preedit),NULL,0);
     } else if(s->mode==SZ_FULL_ASCII || s->mode==SZ_ASCII) {
         n=shizc_latin(s->raw,s->preedit,sizeof(s->preedit),s->mode==SZ_FULL_ASCII);
     } else {
-        /* Trailing n is provisional ん. The raw n remains recomposable as na/nya. */
+        /* Explicit F6/F7/F8 conversion finalizes a pending n. */
         n=shizc_romaji(s->raw,reading,sizeof(reading),1);
         if(n<0) return failure(s,"Input cannot be represented");
         if(s->mode==SZ_KATAKANA || s->mode==SZ_HALF_KATAKANA)
@@ -98,7 +104,7 @@ static int refresh(shizc_session *s) {
     if(n<0) return failure(s,"Output limit reached");
     if(s->mode==SZ_EDIT && s->cursor<s->length) {
         char converted[SHIZC_MAX_OUTPUT];
-        if(compose(s->raw,s->literal,s->cursor,converted,sizeof(converted),NULL)<0)
+        if(compose(s->raw,s->literal,s->cursor,converted,sizeof(converted),NULL,0)<0)
             return failure(s,"Invalid input cursor");
         s->preedit_cursor=chars(converted);
         size_t total=chars(s->preedit);
@@ -113,7 +119,7 @@ static int materialize(shizc_session *s) {
     s->mode=SZ_EDIT;
     if(refresh(s)<0) return -1;
     char raw[SHIZC_MAX_INPUT];unsigned char literal[SHIZC_MAX_INPUT];
-    int size=compose(s->raw,s->literal,s->length,raw,sizeof(raw),literal);
+    int size=compose(s->raw,s->literal,s->length,raw,sizeof(raw),literal,0);
     if(size<0) return failure(s,"Input limit reached");
     size_t n=(size_t)size;
     size_t p=0,c=0;
@@ -125,9 +131,12 @@ static int materialize(shizc_session *s) {
 int shizc_session_commit(shizc_session *s) {
     if(!s) return -1;
     if(!s->length) return 0;
-    /* Commit exactly the finalized display, including direct Unicode kana.
-     * Using only the raw romaji conversion here committed カ while showing か. */
-    if(refresh(s)<0) return -1;
+    /* Enter finalizes pending roman input. Keep literal ASCII runs and direct
+     * Unicode kana normalization identical to the normal display. */
+    if(s->mode==SZ_EDIT) {
+        if(compose(s->raw,s->literal,s->length,s->preedit,sizeof(s->preedit),NULL,1)<0)
+            return failure(s,"Output limit reached");
+    } else if(refresh(s)<0) return -1;
     memcpy(s->commit,s->preedit,strlen(s->preedit)+1);
     clear_preedit(s);
     return 1;
@@ -159,7 +168,7 @@ static int convert(shizc_session *s,shizc_engine *engine,int direction) {
     if(!engine) return failure(s,"Conversion dictionary is unavailable");
     char reading[SHIZC_MAX_INPUT];
     if(s->mode==SZ_EDIT) {
-        if(compose(s->raw,s->literal,s->length,reading,sizeof(reading),NULL)<0)
+        if(compose(s->raw,s->literal,s->length,reading,sizeof(reading),NULL,1)<0)
             return failure(s,"Input limit reached");
     } else if(shizc_romaji(s->raw,reading,sizeof(reading),1)<0 ||
               shizc_hiragana(reading,reading,sizeof(reading))<0) {
@@ -228,6 +237,8 @@ int shizc_session_key(shizc_session *s,shizc_engine *engine,
     if(key==SZ_KEY_BACKSPACE || key==SZ_KEY_DELETE) {
         if(!s->length) return 0;
         if(s->mode!=SZ_EDIT) {s->mode=SZ_EDIT;return refresh(s)<0?-1:1;}
+        if((key==SZ_KEY_BACKSPACE && !s->cursor) ||
+           (key==SZ_KEY_DELETE && s->cursor==s->length)) return 1;
         if(materialize(s)<0) return -1;
         size_t from=s->cursor,to=s->cursor;
         if(key==SZ_KEY_BACKSPACE) from=previous(s->raw,from);
@@ -246,6 +257,13 @@ int shizc_session_key(shizc_session *s,shizc_engine *engine,
     }
     if(key==SZ_KEY_LEFT || key==SZ_KEY_RIGHT || key==SZ_KEY_HOME || key==SZ_KEY_END) {
         if(!s->length) return 0;
+        if(s->mode==SZ_EDIT &&
+           (((key==SZ_KEY_LEFT || key==SZ_KEY_HOME) && !s->cursor) ||
+            ((key==SZ_KEY_RIGHT || key==SZ_KEY_END) && s->cursor==s->length))) {
+            if(key==SZ_KEY_HOME || key==SZ_KEY_END)
+                s->temporary_ascii=s->shifted_sequence_count=0;
+            return 1;
+        }
         if(materialize(s)<0) return -1;
         if(key==SZ_KEY_LEFT) s->cursor=previous(s->raw,s->cursor);
         else if(key==SZ_KEY_RIGHT) s->cursor=next(s->raw,s->length,s->cursor);
@@ -285,12 +303,12 @@ int shizc_session_key(shizc_session *s,shizc_engine *engine,
     memset(literal+s->cursor,(int)temporary_ascii,bytes);
     memcpy(trial+s->cursor+bytes,s->raw+s->cursor,s->length-s->cursor+1);
     memcpy(literal+s->cursor+bytes,s->literal+s->cursor,s->length-s->cursor+1);
-    int n=compose(trial,literal,s->length+bytes,rendered,sizeof(rendered),NULL);
+    int n=compose(trial,literal,s->length+bytes,rendered,sizeof(rendered),NULL,0);
     if(n<0) return failure(s,"Input limit reached");
     size_t preedit_cursor=chars(rendered);
     if(s->cursor<s->length) {
         char prefix[SHIZC_MAX_OUTPUT];
-        if(compose(trial,literal,s->cursor+bytes,prefix,sizeof(prefix),NULL)<0)
+        if(compose(trial,literal,s->cursor+bytes,prefix,sizeof(prefix),NULL,0)<0)
             return failure(s,"Invalid input cursor");
         size_t prefix_chars=chars(prefix);
         if(prefix_chars<preedit_cursor) preedit_cursor=prefix_chars;

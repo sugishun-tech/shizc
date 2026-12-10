@@ -5,9 +5,14 @@
 #include <stdint.h>
 #include <string.h>
 
-struct roman_rule { const char *key, *value; uint8_t length, consume; };
-struct roman_range { uint16_t begin, end; };
+struct roman_rule {
+    const char *value, *pending;
+    uint16_t pending_node;
+    uint8_t value_length, pending_length;
+};
+struct roman_node { uint16_t rule; uint8_t has_children; };
 struct reverse_rule { const char *key, *value; uint8_t length, consume; };
+struct reverse_range { uint16_t begin, end; };
 #include "romaji_table.inc"
 #include "latin_table.inc"
 
@@ -83,59 +88,66 @@ static unsigned char lower_ascii(unsigned char c) {
     return c >= 'A' && c <= 'Z' ? (unsigned char)(c + ('a' - 'A')) : c;
 }
 
-static int vowel_or_y(unsigned char c) {
-    return c == 'a' || c == 'i' || c == 'u' || c == 'e' || c == 'o' || c == 'y';
-}
-
 int shizc_romaji(const char *input, char *output, size_t capacity, int finalize) {
     if (!input || !output || capacity == 0) return -1;
     size_t n = bounded_length(input, SHIZC_MAX_INPUT);
     if (n >= SHIZC_MAX_INPUT) return -1;
     char buffer[SHIZC_MAX_OUTPUT];buffer[0]='\0';
-    size_t used = 0;
+    size_t used = 0, pending_length = 0;
+    uint16_t state = 0;
+    unsigned ambiguous = 0;
+    char pending[ROMAN_MAX_KEY];
     for (size_t i = 0; i < n;) {
         unsigned char c = lower_ascii((unsigned char)input[i]);
-        if (c >= 0x80) {
-            uint32_t cp;
-            size_t bytes = shizc_utf8_decode(input + i, n - i, &cp);
-            if (!bytes) return -1;
-            if (append(buffer, sizeof(buffer), &used, input + i, bytes)) return -1;
-            i += bytes;
-            continue;
-        }
-        if (c == 'n') {
-            unsigned char next = i + 1 < n ? lower_ascii((unsigned char)input[i+1]) : 0;
-            size_t consume = 0;
-            if (next == '\'') consume = 2;
-            else if (next == 'n') {
-                unsigned char third = i + 2 < n ? lower_ascii((unsigned char)input[i+2]) : 0;
-                consume = vowel_or_y(third) ? 1 : 2;
-            } else if ((next && !vowel_or_y(next)) || (!next && finalize)) consume = 1;
-            if (consume) {
-                if (append(buffer, sizeof(buffer), &used, "ん", 3)) return -1;
-                i += consume;
+        uint16_t next_state = c < 128 ? roman_next[state][roman_char_index[c]] : 0;
+        if (next_state) {
+            const struct roman_node *node = &roman_nodes[next_state];
+            if (node->rule && !node->has_children) {
+                const struct roman_rule *rule = &roman_rules[node->rule];
+                if (append(buffer, sizeof(buffer), &used, rule->value, rule->value_length)) return -1;
+                pending_length = rule->pending_length;
+                if (pending_length) memcpy(pending, rule->pending, pending_length);
+                state = rule->pending_node;
+                ambiguous = 0;
+                ++i;
                 continue;
             }
+            /* Pending strings are trie prefixes, bounded by the generated
+             * maximum key. Never re-use an n already consumed by nn. */
+            if (pending_length >= sizeof(pending)) return -1;
+            pending[pending_length++] = input[i++];
+            state = next_state;
+            ambiguous = node->rule != 0;
+            continue;
         }
-        const struct roman_rule *best = NULL;
-        if (c < 128) {
-            struct roman_range range = roman_ranges[c];
-            for (size_t k = range.begin; k < range.end; ++k) {
-                const struct roman_rule *rule = &roman_rules[k];
-                if (rule->length > n - i || (best && rule->length <= best->length)) continue;
-                size_t j = 0;
-                while (j < rule->length && lower_ascii((unsigned char)input[i+j]) ==
-                       (unsigned char)rule->key[j]) ++j;
-                if (j == rule->length) best = rule;
+        if (state) {
+            const struct roman_rule *rule = &roman_rules[roman_nodes[state].rule];
+            if (rule->value_length) {
+                if (append(buffer, sizeof(buffer), &used, rule->value, rule->value_length)) return -1;
+                pending_length = rule->pending_length;
+                if (pending_length) memcpy(pending, rule->pending, pending_length);
+                state = rule->pending_node;
+            } else {
+                /* A failed unfinished prefix stays intact: n y n y a is
+                 * nyにゃ, not んyにゃ. This matches Mozc's chunk boundary. */
+                if (append(buffer, sizeof(buffer), &used, pending, pending_length)) return -1;
+                pending_length = 0;
+                state = 0;
             }
+            ambiguous = 0;
+            continue; /* Retry the unused key against the new pending state. */
         }
-        if (best) {
-            if (append(buffer, sizeof(buffer), &used, best->value, strlen(best->value))) return -1;
-            i += best->consume;
-        } else {
-            if (append(buffer, sizeof(buffer), &used, input + i, 1)) return -1;
-            ++i;
-        }
+        uint32_t cp;
+        size_t bytes = shizc_utf8_decode(input + i, n - i, &cp);
+        if (!bytes) return -1;
+        if (append(buffer, sizeof(buffer), &used, input + i, bytes)) return -1;
+        i += bytes;
+    }
+    if (finalize && ambiguous) {
+        const struct roman_rule *rule = &roman_rules[roman_nodes[state].rule];
+        if (append(buffer, sizeof(buffer), &used, rule->value, rule->value_length)) return -1;
+    } else if (append(buffer, sizeof(buffer), &used, pending, pending_length)) {
+        return -1;
     }
     if (used >= capacity || used > INT_MAX) return -1;
     memcpy(output, buffer, used + 1);
@@ -219,6 +231,40 @@ int shizc_hiragana(const char *input, char *output, size_t capacity) {
 
 int shizc_latin(const char *input, char *output, size_t capacity, int fullwidth) {
     if (!input || !output || !capacity) return -1;
+    /* Raw roman keystrokes are the common F9/F10 path. ASCII already is
+     * normalized, so avoid two UTF-8 passes and the reverse-kana lookup.
+     * Inspect before writing to preserve overlap and failure semantics. */
+    size_t ascii_length=0, expanded=0;
+    while(ascii_length<SHIZC_MAX_OUTPUT) {
+        unsigned char c=(unsigned char)input[ascii_length];
+        if(!c || c>=0x80) break;
+        expanded+=c>=0x20 && c<=0x7e;
+        ++ascii_length;
+    }
+    if(ascii_length>=SHIZC_MAX_OUTPUT) return -1;
+    if(!input[ascii_length]) {
+        if(!fullwidth) {
+            if(ascii_length>=capacity) return -1;
+            memmove(output,input,ascii_length+1);
+            return (int)ascii_length;
+        }
+        size_t bytes=ascii_length+2*expanded;
+        if(bytes>=SHIZC_MAX_OUTPUT || bytes>=capacity) return -1;
+        char ascii_output[SHIZC_MAX_OUTPUT];
+        size_t used=0;
+        for(size_t i=0;i<ascii_length;++i) {
+            unsigned char c=(unsigned char)input[i];
+            if(c>=0x20 && c<=0x7e) {
+                uint32_t cp=c==0x20?0x3000:(uint32_t)c+0xfee0;
+                ascii_output[used++]=(char)(0xe0u|(cp>>12));
+                ascii_output[used++]=(char)(0x80u|((cp>>6)&63u));
+                ascii_output[used++]=(char)(0x80u|(cp&63u));
+            } else ascii_output[used++]=(char)c;
+        }
+        ascii_output[used]='\0';
+        memcpy(output,ascii_output,used+1);
+        return (int)used;
+    }
     char hira[SHIZC_MAX_OUTPUT];
     int hn = shizc_hiragana(input,hira,sizeof(hira));
     if (hn<0) return -1;
@@ -226,10 +272,13 @@ int shizc_latin(const char *input, char *output, size_t capacity, int fullwidth)
     char buffer[SHIZC_MAX_OUTPUT];buffer[0]='\0';
     for (size_t i=0;i<n;) {
         const struct reverse_rule *best=NULL;
-        /* All reverse rules start with U+30xx (UTF-8 E3). Avoid scanning the
-         * table for raw Latin keystrokes, numbers, emoji and full-width Latin. */
-        if((unsigned char)hira[i]==0xe3) {
-            for (size_t k=0;k<sizeof(reverse_rules)/sizeof(reverse_rules[0]);++k) {
+        /* All reverse keys start with U+30xx. Index by that first scalar,
+         * preserving longest-first rule order within its small range. */
+        if(n-i>=3 && (unsigned char)hira[i]==0xe3 &&
+           ((unsigned char)hira[i+1]&0xfcu)==0x80u) {
+            unsigned first=(((unsigned char)hira[i+1]&3u)<<6)|((unsigned char)hira[i+2]&63u);
+            struct reverse_range range=reverse_ranges[first];
+            for (size_t k=range.begin;k<range.end;++k) {
                 const struct reverse_rule *r=&reverse_rules[k];
                 if (r->length<=n-i && !memcmp(hira+i,r->key,r->length)) { best=r; break; }
             }

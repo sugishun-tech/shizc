@@ -1,3 +1,12 @@
+shizc (0.1.3) unstable; urgency=medium
+
+  * Restrict user dictionary entries to the complete input reading.
+  * Follow Mozc's roman input table and pending n/chunk behavior.
+  * Add a verified, revision-pinned Mozc dictionary updater.
+  * Accelerate dictionary lookup and roman input; extend regression coverage.
+
+ -- shizc contributors <shizc@localhost>  Thu, 10 Dec 2026 00:00:00 +0000
+
 shizc (0.1.2) unstable; urgency=medium
 
   * Bound conversion time and address-file reads; deduplicate user entries.

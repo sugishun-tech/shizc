@@ -1,3 +1,10 @@
+shizc (0.1.5) unstable; urgency=medium
+
+  * Include shizc documentation in Debian slim release tests for both
+    fresh installations and upgrades.
+
+ -- shizc contributors <shizc@localhost>  Sat, 19 Dec 2026 12:00:00 +0000
+
 shizc (0.1.4) unstable; urgency=medium
 
   * Keep late keys out of unfocused contexts and fix modifier handling.

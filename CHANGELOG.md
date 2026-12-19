@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5 (2026-12-19)
+
+- Fix release tests on Debian slim by including shizc documentation during
+  installation of both the current and previous packages. Keep all installed
+  file comparisons. No input engine or dictionary changes.
+
 ## 0.1.4 (2026-12-19)
 
 - Ignore late key events after focus loss or disable. Keep overlapping Shift

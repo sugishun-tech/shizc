@@ -56,8 +56,14 @@ check_absent() {
         if [[ -e "$path" || -L "$path" ]]; then echo "Stale file: $path" >&2; exit 1; fi
     done
 }
+install_package() {
+    # Debian slim filters documentation during unpack. Keep this exception
+    # local to the tested package, including its nested license files.
+    dpkg --path-include='/usr/share/doc/shizc' \
+         --path-include='/usr/share/doc/shizc/*' -i "$1"
+}
 install_and_test() {
-    dpkg -i "$deb"
+    install_package "$deb"
     apt-get check
     [[ "$(dpkg-query -W -f='${Status} ${Version}' shizc)" == "install ok installed $TAG" ]]
     package_files > installed.list
@@ -90,7 +96,7 @@ for old in /previous/shizc_*_amd64.deb; do
     [[ -f "$old" ]] || continue
     old_version=$(dpkg-deb -f "$old" Version)
     dpkg --compare-versions "$old_version" lt "$TAG"
-    dpkg -i "$old"
+    install_package "$old"
     package_files > old.list
     sha256sum -c profile.sha256
     install_and_test

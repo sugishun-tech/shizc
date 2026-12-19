@@ -3,7 +3,7 @@
   <name>org.freedesktop.IBus.Shizc</name>
   <description>Local Japanese input in C</description>
   <exec>@LIBEXECDIR@/ibus-engine-shizc --ibus</exec>
-  <version>0.1.4</version>
+  <version>0.1.5</version>
   <license>BSD-3-Clause</license>
   <author>shizc contributors</author>
   <engines>

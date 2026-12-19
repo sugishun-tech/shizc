@@ -32,7 +32,7 @@ start at the install command.
 
 ```sh
 sha256sum --check SHA256SUMS
-sudo apt install ./shizc_0.1.4_amd64.deb ibus-gtk ibus-gtk3 ibus-gtk4 im-config
+sudo apt install ./shizc_0.1.5_amd64.deb ibus-gtk ibus-gtk3 ibus-gtk4 im-config
 shizc --version
 /usr/libexec/ibus-engine-shizc --version
 shizc --romaji --limit 1 nihongo
@@ -56,7 +56,7 @@ set -eu
 git fetch origin --tags
 git switch main
 test -z "$(git status --porcelain)"
-version=0.1.4
+version=0.1.5
 python3 tools/check_release.py "$version"
 python3 tests/test_release.py
 test -z "$(git tag --list "$version")"
@@ -66,7 +66,7 @@ git push origin "refs/tags/$version"
 ```
 
 The single workflow in `.github/workflows/release.yml` accepts bare numeric
-tags such as `0.1.4`. Prefixes, suffixes and leading zeroes fail validation.
+tags such as `0.1.5`. Prefixes, suffixes and leading zeroes fail validation.
 The read-only job exports the pushed commit and pulls a fresh
 `debian:stable-slim` amd64 image. It checks the image codename against
 APT's signed stable index, logs installed versions, tests and builds in the
@@ -79,6 +79,12 @@ previous published numeric release with a matching amd64 package, including
 Debian revisions in the comparison. Without a previous package the log
 records the omitted upgrade. Checks include stale files and a synthetic
 user dictionary. These tests do not exercise a graphical text editor.
+
+Debian slim can exclude files under `/usr/share/doc` while unpacking a
+package. The release test passes `--path-include` to dpkg for the shizc
+documentation directory and its contents on each installation. This keeps
+the installed changelog and license checks active without changing the
+system configuration or the installation policy on user machines.
 
 Only the final job can write a GitHub Release. It verifies the transferred
 package checksum, the version and the remote tag target before publishing

@@ -7,7 +7,7 @@ An offline Japanese input method for IBus on Debian stable amd64.
 Run this in the directory containing the release package.
 
 ```sh
-sudo apt install ./shizc_0.1.4_amd64.deb ibus-gtk ibus-gtk3 ibus-gtk4 im-config
+sudo apt install ./shizc_0.1.5_amd64.deb ibus-gtk ibus-gtk3 ibus-gtk4 im-config
 ```
 
 If this is your first time using IBus, run `im-config -n ibus`.

@@ -34,6 +34,7 @@ static gpointer client_fn(gpointer unused) {
  g_object_unref(c);g_object_unref(s);return NULL;
 }
 int main(void) {
+ alarm(90); /* Bound initial authentication as well as later IPC. */
  if(socketpair(AF_UNIX,SOCK_STREAM,0,pairfd)){perror("pair");return 1;}
  char err[256];if(shizc_sandbox_enter(0,err,sizeof(err))){fprintf(stderr,"enter: %s\n",err);return 1;}
  /* IBusBus initializes its existing address directory using this GLib helper.

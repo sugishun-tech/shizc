@@ -1,64 +1,105 @@
-# 辞書形式と変換エンジン
+# Dictionary format and search
 
-`tools/dictc.c` は同梱のテキスト辞書と接続コストを、決定的なリトルエンディアンの `shizc.dat` に変換する。ネットワーク接続や C++ コンパイラは使わない。
+`tools/dictc.c` compiles the bundled text files into a deterministic,
+little-endian `shizc.dat` using C and local data only. `make core` builds
+both the compiler and the system dictionary. To run the compiler directly
+after building it, use the following command.
 
 ```sh
 build/dictc build/shizc.dat data/connection.txt data/dictionary*.txt
 ```
 
-## 入力データ
+## Source records
 
-元辞書は `reading<TAB>lid<TAB>rid<TAB>word_cost<TAB>surface`。任意の第6列は `SPELLING_CORRECTION` のみ認め、そのエントリは除外する。同じ読み・表記・左右品詞の重複では最小単語コストだけを残す。異なる品詞の同表記は文脈での選択に必要なので残す。
+A row has five tab-separated fields in the order
+`reading<TAB>lid<TAB>rid<TAB>word_cost<TAB>surface`. The only supported
+sixth field is `SPELLING_CORRECTION`. The compiler validates these rows
+and excludes them. For a matching reading, surface and both part-of-speech
+(POS) IDs, only the lowest cost is kept. Identical surfaces with distinct
+POS IDs remain available for different contexts.
 
-接続表の先頭行は品詞数。以降は `cost[previous_rid][next_lid]` の行優先順で、品詞数の2乗個の値が続く。BOS/EOS の品詞は 0。
+The first line of `connection.txt` gives the POS count. Exactly its square
+in signed 16-bit values must follow, one per line, in row-major order
+`cost[previous_rid][next_lid]`. Sentence start and end use ID 0.
 
-今回のデータには 1,281,974 行があり、60 行のスペル修正エントリと同一エントリの重複を除くと 1,217,397 エントリ、744,003 種の読みになる。接続表は 2,672 × 2,672。生成ファイルは 75,838,344 バイト。
+The bundled sources have 1,281,974 records, including 60 marked spelling
+corrections. After exclusions and deduplication, 1,217,397 records cover
+744,003 readings. The matrix is 2,672 × 2,672. The resulting file occupies
+75,838,344 bytes. See the [source record](source-provenance.txt).
 
-## バイナリ構成
+## Binary layout
 
-整数はすべてリトルエンディアン。ヘッダーは96バイト。
+All integer fields are little-endian. Offsets in the 96-byte header are
+absolute byte positions, measured from the start of the file.
 
-| オフセット | 型・サイズ | 内容 |
-|---|---|---|
+| Offset | Type | Meaning |
+| ---: | --- | --- |
 | 0 | 8 bytes | `SHIZCD01` |
-| 8 | u32 | 形式バージョン 1 |
-| 12 | u32 | ヘッダーサイズ 96 |
-| 16 | u64 | 総ファイルサイズ |
-| 24 | u64 | 読みインデックス開始位置 |
-| 32 | u64 | 単語レコード開始位置 |
-| 40 | u64 | 文字列プール開始位置 |
-| 48 | u64 | 文字列プールのサイズ |
-| 56 | u64 | 接続表開始位置 |
-| 64 | u32 | 読みの数 |
-| 68 | u32 | 単語レコード数 |
-| 72 | u32 | 品詞数 |
-| 76 | u32 | 最長読みの UTF-8 バイト数 |
-| 80 | u64 | 接続表の要素数 |
-| 88 | u64 | FNV-1a 64-bit 検査値 |
+| 8 | u32 | Format version 1 |
+| 12 | u32 | Header size 96 |
+| 16 | u64 | Total file size |
+| 24 | u64 | Reading index offset |
+| 32 | u64 | Word records offset |
+| 40 | u64 | String pool offset |
+| 48 | u64 | String pool size before alignment padding |
+| 56 | u64 | Connection matrix offset |
+| 64 | u32 | Reading count |
+| 68 | u32 | Word record count |
+| 72 | u32 | POS count |
+| 76 | u32 | Longest reading in UTF-8 bytes |
+| 80 | u64 | Matrix cell count |
+| 88 | u64 | 64-bit FNV-1a checksum |
 
-検査値の対象はヘッダーの先頭88バイトと96バイト以降の全体。検査値は偶発的な破損を検出するためのもので、署名や改ざん認証ではない。オフセット、件数、各文字列、品詞、コスト、辞書のソート順も別途検証する。
+The checksum covers bytes 0–87 and all bytes starting at offset 96.
+It detects accidental corruption. It cannot establish who produced
+the dictionary. The loader also checks offsets, counts, strings, POS,
+costs, reserved fields and reading order.
 
-読みインデックスは16バイトのレコードで、`string_offset:u32, first_word:u32, word_count:u32, byte_length:u16, reserved:u16`。読みの UTF-8 バイト列で厳密昇順。
+- The reading index has 16-byte records in strictly increasing UTF-8 byte
+  order, each with `string_offset:u32, first_word:u32, word_count:u32,
+  byte_length:u16, reserved:u16`.
+- Each 16-byte word record contains `surface_offset:u32, word_cost:i32,
+  lid:u16, rid:u16, byte_length:u16, reserved:u16`.
+- Both string offsets are relative to the pool. Strings are NUL-terminated
+  UTF-8. Entries with the same reading and surface share the surface string.
+  Zero padding aligns the matrix to eight bytes. Each matrix cell is an i16.
 
-単語レコードは16バイトで、`surface_offset:u32, word_cost:i32, lid:u16, rid:u16, byte_length:u16, reserved:u16`。文字列オフセットは文字列プールを基準とする。各文字列は UTF-8、末尾 NUL 付き。同じ読みの同表記はプール内で共有する。プール末尾には接続表を8バイト境界に合わせるゼロ埋めがある。接続表の各要素は i16。
+## Search and scoring
 
-## 変換
+The converter narrows sorted ranges by prefix, adding matched system words
+at every reachable boundary. Fallback edges preserve individual Unicode
+scalars (cost 14,000) and runs of at least two ASCII letters, digits or
+underscores (cost 8,000). A [personal dictionary](usage.md#personal-dictionary)
+match spans the entire reading. It uses the same POS as an unknown word
+(ID 1851 for the bundled matrix) and word cost −2,000.
 
-辞書は read-only の `mmap` で共有する。読みの接頭辞に対して二分探索で範囲を狭め、該当する単語だけを格子に追加する。Unicode スカラー単位の未知語と ASCII 単語の未知語も追加する。先頭候補は、単語コストと左右品詞の接続コストを加えたモデルに対する厳密な Viterbi 最小経路。左右品詞ごとのキャッシュにより、同じ計算の反復を避ける。
+Viterbi decoding minimizes the sum of word and transition costs, including
+the transitions at sentence start and end. A backward A* search uses the
+best prefix costs as lower bounds to enumerate alternatives. Identical
+output strings appear once. Up to 32 complete candidates include the
+original reading, even when it only appears as a fallback. The CLI may
+display a shorter prefix of this list.
 
-追加候補は、この最小経路コストを下界とする逆向き A* で列挙する。同じ表記の候補は除く。最終的に読みをそのまま確定する候補も必ず残す。最大32候補。全文に対する候補で、Mozc の文節候補編集や Rewriter 群を再現する実装ではない。
+One converter reuses its work memory. Serialize calls to the same
+`shizc_engine` object.
 
-1つのエンジンオブジェクトは作業メモリを再利用するため、同時に複数スレッドから呼んではいけない。通常の IBus メインループでは直列に呼ぶ。
+## Limits and failure behavior
 
-## 制限とエラー
+- Reading and output limits are 1,023 and 4,095 UTF-8 bytes respectively,
+  excluding the terminator. Text fields reject malformed UTF-8, ASCII
+  controls and embedded NULs.
+- The binary dictionary allows up to 512 MiB, 4,000,000 records and 8,192
+  POS IDs. Word costs range from −100,000 to 100,000.
+- The lattice allows 131,072 nodes and 32,000,000 forward transition
+  evaluations. Exceeding those limits or overflowing the best candidate's
+  output buffer fails the conversion without silently truncating text.
+- Alternative search stops at 131,072 states or 8,192 expansions.
+  Fewer than 32 alternatives may be returned.
+- The shared 50 ms monotonic deadline is checked in batches. Scheduling,
+  page faults and I/O can still add wall-clock time. See the
+  [timeout behavior](architecture.md#dictionary-and-search).
 
-- 読みは終端 NUL を除いて1,023バイトまで。候補は4,095バイトまで。
-- UTF-8 の不正表現、ASCII 制御文字、埋め込み NUL は拒否する。
-- 格子は131,072ノード、前向き接続計算は32,000,000回まで。上限に達したら変換エラーを返し、文字列を切り詰めない。
-- 追加候補探索は131,072状態、8,192展開まで。追加候補数は入力により32未満になる。最小コストの先頭候補と元の読みは維持する。
-- ユーザー辞書は4 MiB、4,096語まで。2列 TSV の `reading<TAB>surface` だけを読む。一般名詞の品詞と単語コスト −2,000 を使う。空行と `#` から始まる行を認める。読み全体との完全一致に限り候補に追加する。文中の部分一致・接頭辞・接尾辞では使用しない。
-- バイナリ辞書は512 MiB、4,000,000エントリ、8,192品詞まで。
-
-バイナリ辞書は起動時に全体を検証する。辞書の安全な更新は別ファイルへの生成と `rename` による置換で行う。使用中のファイルを直接上書き・切り詰めしてはいけない。既存の `mmap` 対象を同時に切り詰めると Linux により `SIGBUS` が発生し得るため、インストール済み辞書を root 所有の不変ファイルとして扱う。
-
-ユーザー辞書は起動時に読み込み、その後の変更にはエンジン再起動が必要。自動学習や入力履歴の保存は行わない。
+The loader maps a root-owned, immutable file read-only and validates it
+at startup. To update a dictionary, create a separate file and replace it
+with `rename`. Overwriting or truncating a live mapping can cause `SIGBUS`.
+Restart the engine to load new system or personal dictionary contents.

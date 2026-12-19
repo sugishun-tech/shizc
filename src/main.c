@@ -45,7 +45,7 @@ int main(int argc, char **argv) {
             else if (!strcmp(opt,"--user-dictionary")) user=argv[i];
             else {
                 char *end; errno=0; unsigned long n=strtoul(argv[i],&end,10);
-                if (errno || !*argv[i] || *end || n<1 || n>SHIZC_MAX_CANDIDATES) {
+                if (errno || argv[i][0]<'0' || argv[i][0]>'9' || *end || n<1 || n>SHIZC_MAX_CANDIDATES) {
                     fputs("shizc: --limit must be 1..32\n",stderr); return 2;
                 }
                 limit=(size_t)n;

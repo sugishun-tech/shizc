@@ -2,7 +2,7 @@
 #define SHIZC_H
 #include <stddef.h>
 #include <stdint.h>
-#define SHIZC_VERSION "0.1.3"
+#define SHIZC_VERSION "0.1.4"
 #define SHIZC_MAX_INPUT 1024
 #define SHIZC_MAX_OUTPUT 4096
 #define SHIZC_MAX_CANDIDATES 32

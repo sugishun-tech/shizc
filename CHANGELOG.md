@@ -1,0 +1,48 @@
+# Changelog
+
+## 0.1.4 (2026-12-19)
+
+- Ignore late key events after focus loss or disable. Keep overlapping Shift
+  keys from ending temporary ASCII input. Recognize the standalone Zenkaku
+  keysym and preserve the grave key on US layouts.
+- Keep the original spelling for F9/F10 after cursor motion, respect literal
+  ASCII when reconverting and discard stale candidates on cancellation.
+  Moving through repeated `w` no longer rewrites the reading. Reject an edit
+  that would leave an oversized composition while keeping the text editable.
+- Reuse completed romaji chunks on append. The spelling buffer and offsets
+  add about 1 KiB per active session. See [measurements](docs/measurements.md).
+- Reduce the maximum combined A* path and heap buffers from 3.5 MiB to
+  2 MiB on amd64. Reject duplicate or oversized IBus addresses and malformed
+  GUIDs before connecting. Use an absolute path for a manual `unix:path`.
+- Preserve first occurrence order for equally scored personal dictionary
+  entries. Validate skipped spelling corrections during dictionary compilation.
+  The CLI rejects signs and leading whitespace in `--limit`.
+- Add Debian stable amd64 package checks and publication for bare numeric
+  tags. Correct the installed IBus XML version. No dictionary format change
+  or user file migration is needed. Restart IBus after upgrading.
+
+## 0.1.3 (2026-12-10)
+
+- Match personal entries only against the entire reading.
+- Use Mozc's romaji table and pending `n` and chunk rules. Speed up roman
+  input and dictionary lookup and extend regression coverage.
+- Add a manual updater with revision pinning and verification.
+
+## 0.1.2 (2026-12-10)
+
+- Bound conversion time and address-file reads. Deduplicate personal entries.
+- Support temporary ASCII and Shift taps. Fix width conversion and mixed
+  ASCII/kana editing. Reduce input work and repeated IBus updates.
+- Add coverage for deadlines, malformed files, modifiers, sustained IBus
+  input and randomized transitions.
+
+## 0.1.1 (2026-12-10)
+
+- Fix daemon discovery under seccomp and improve startup diagnostics.
+- Avoid unnecessary IBusBus filesystem initialization and reconnections.
+- Correct input normalization and replace the icons with a single し stroke.
+
+## 0.1.0 (2026-12-10)
+
+- Introduce the C implementation with local dictionary data, IBus input
+  and seccomp network restrictions.

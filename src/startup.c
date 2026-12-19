@@ -16,6 +16,7 @@
 #include <signal.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #define SHIZC_COMPONENT "org.freedesktop.IBus.Shizc"
@@ -31,13 +32,28 @@ gboolean shizc_ibus_address_is_local(const gchar *address) {
     /* g_dbus_is_supported_address validates escaping and Unix key/value grammar. */
     if(!g_dbus_is_supported_address(address,NULL)) return FALSE;
     gchar **parts=g_strsplit(address+5,",",-1);
-    unsigned endpoints=0;
-    for(gchar **p=parts;*p;++p) {
-        if(g_str_has_prefix(*p,"path=") && (*p)[5]) ++endpoints;
-        else if(g_str_has_prefix(*p,"abstract=") && (*p)[9]) ++endpoints;
+    /* GDBus accepts repeated fields and relative paths. Check the actual
+     * decoded name before a backend can truncate it to fit sockaddr_un. */
+    gboolean valid=TRUE,have_endpoint=FALSE,have_guid=FALSE;
+    for(gchar **p=parts;*p && valid;++p) {
+        if(g_str_has_prefix(*p,"guid=")) {
+            valid=!have_guid && g_dbus_is_guid(*p+5);
+            have_guid=TRUE;
+            continue;
+        }
+        gboolean path=g_str_has_prefix(*p,"path=");
+        if(have_endpoint || (!path && !g_str_has_prefix(*p,"abstract="))) {
+            valid=FALSE;
+            break;
+        }
+        gchar *name=g_uri_unescape_string(*p+(path?5:9),NULL);
+        valid=name && *name && (!path || name[0]=='/') &&
+              strlen(name)<sizeof(((struct sockaddr_un*)0)->sun_path);
+        g_free(name);
+        have_endpoint=TRUE;
     }
     g_strfreev(parts);
-    return endpoints==1;
+    return valid && have_endpoint;
 }
 
 static gchar *validate_address(const gchar *address,GError **error) {

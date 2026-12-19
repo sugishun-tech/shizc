@@ -44,8 +44,10 @@ static gboolean timed_out;
 static unsigned commits,preedits,lookups,signals;
 static char last_commit[SHIZC_MAX_OUTPUT],last_preedit[SHIZC_MAX_OUTPUT];
 static char lookup_selected[SHIZC_MAX_OUTPUT],lookup_page_first[SHIZC_MAX_OUTPUT];
+static char lookup_second[SHIZC_MAX_OUTPUT],lookup_tenth[SHIZC_MAX_OUTPUT];
 static guint focus_mode,lookup_count,lookup_cursor;
-static gboolean preedit_visible;
+static gboolean preedit_visible,lookup_visible;
+static guint preedit_cursor;
 
 static void signal_received(GDBusConnection *connection,const gchar *sender,
  const gchar *path,const gchar *interface,const gchar *name,
@@ -65,9 +67,13 @@ static void signal_received(GDBusConnection *connection,const gchar *sender,
         IBusSerializable *object=ibus_serializable_deserialize(variant);
         assert(object && IBUS_IS_TEXT(object));
         g_strlcpy(last_preedit,IBUS_TEXT(object)->text,sizeof(last_preedit));
+        preedit_cursor=cursor;
         assert(cursor<=(guint)g_utf8_strlen(last_preedit,-1));++preedits;
         g_object_unref(object);g_variant_unref(variant);
+    } else if(!strcmp(name,"HideLookupTable")) {
+        lookup_visible=FALSE;
     } else if(!strcmp(name,"UpdateLookupTable")) {
+        lookup_visible=TRUE;
         gboolean visible;
         g_variant_get(parameters,"(vb)",&variant,&visible);
         IBusSerializable *object=ibus_serializable_deserialize(variant);
@@ -78,6 +84,10 @@ static void signal_received(GDBusConnection *connection,const gchar *sender,
         assert(lookup_count && lookup_cursor<lookup_count);
         g_strlcpy(lookup_selected,ibus_lookup_table_get_candidate(table,lookup_cursor)->text,
                   sizeof(lookup_selected));
+        if(!lookup_cursor && lookup_count>9) {
+            g_strlcpy(lookup_second,ibus_lookup_table_get_candidate(table,1)->text,sizeof(lookup_second));
+            g_strlcpy(lookup_tenth,ibus_lookup_table_get_candidate(table,9)->text,sizeof(lookup_tenth));
+        }
         guint page=lookup_cursor/ibus_lookup_table_get_page_size(table);
         g_strlcpy(lookup_page_first,ibus_lookup_table_get_candidate(table,
                   page*ibus_lookup_table_get_page_size(table))->text,sizeof(lookup_page_first));
@@ -135,6 +145,83 @@ static void shifted(const char *text) {
     }
     assert(!key(IBUS_KEY_Shift_L,IBUS_SHIFT_MASK|IBUS_RELEASE_MASK));
 }
+/* Check the observable state after both halves of every physical keystroke.
+ * A release must neither repeat a commit nor advance the lookup selection. */
+static void stroke(guint sym,guint state,gboolean handled,const char *text,
+                   guint cursor,int candidate,const char *commit) {
+    unsigned before=commits;
+    for(unsigned release=0;release<=1;++release) {
+        assert(key(sym,state|(release?IBUS_RELEASE_MASK:0))==(release?FALSE:handled));
+        assert(!strcmp(last_preedit,text) && preedit_cursor==cursor);
+        assert(preedit_visible==(*text!=0) && lookup_visible==(candidate>=0));
+        if(candidate>=0) {
+            assert(lookup_count>(guint)candidate && lookup_cursor==(guint)candidate);
+            assert(!strcmp(lookup_selected,text));
+        }
+        assert(commits==before+(commit!=NULL));
+        if(commit) assert(!strcmp(last_commit,commit));
+    }
+}
+static void event_trace(void) {
+    unsigned before=commits;
+    stroke('k',0,TRUE,"k",1,-1,NULL);
+    stroke('a',0,TRUE,"か",1,-1,NULL);
+    stroke('n',0,TRUE,"かn",2,-1,NULL);
+    stroke(IBUS_KEY_Left,0,TRUE,"かn",1,-1,NULL);
+    stroke(IBUS_KEY_Right,0,TRUE,"かn",2,-1,NULL);
+    stroke(IBUS_KEY_Return,0,TRUE,"",0,-1,"かん");
+    stroke(IBUS_KEY_Return,0,FALSE,"",0,-1,NULL);
+    type("nihongo");
+    stroke(IBUS_KEY_space,0,TRUE,"日本語",3,0,NULL);
+    /* Compare navigation with the first serialized list even after a
+     * dictionary update changes the actual second or tenth surface. */
+    assert(lookup_count>9);
+    stroke(IBUS_KEY_space,0,TRUE,lookup_second,(guint)g_utf8_strlen(lookup_second,-1),1,NULL);
+    stroke(IBUS_KEY_space,IBUS_SHIFT_MASK,TRUE,"日本語",3,0,NULL);
+    stroke(IBUS_KEY_Page_Down,0,TRUE,lookup_tenth,(guint)g_utf8_strlen(lookup_tenth,-1),9,NULL);
+    stroke(IBUS_KEY_Page_Up,0,TRUE,"日本語",3,0,NULL);
+    stroke(IBUS_KEY_Escape,0,TRUE,"にほんご",4,-1,NULL);
+    stroke(IBUS_KEY_space,0,TRUE,"日本語",3,0,NULL);
+    stroke('1',0,TRUE,"",0,-1,"日本語");
+    /* An auto-repeat stream can contain many downs before one release. */
+    char repeated[128*3+1]={0};
+    for(unsigned i=0;i<128;++i) {
+        memcpy(repeated+i*3,"あ",3);
+        assert(key('a',0) && !strcmp(last_preedit,repeated));
+        assert(preedit_cursor==i+1 && !lookup_visible && commits==before+2);
+    }
+    assert(!key('a',IBUS_RELEASE_MASK) && !strcmp(last_preedit,repeated));
+    stroke(IBUS_KEY_Escape,0,TRUE,"",0,-1,NULL);
+    type("ka");empty_method("FocusOut");
+    assert(!key('a',0) && !key(IBUS_KEY_Return,0));
+    empty_method("FocusIn");
+    stroke(IBUS_KEY_Return,0,FALSE,"",0,-1,NULL);
+    empty_method("Disable");
+    assert(!key('b',0) && !key(IBUS_KEY_Return,0));
+    empty_method("Enable");empty_method("FocusIn");
+    /* The Japanese key and US grave occupy the same physical position.
+     * A keysym, never the backend-specific keycode alone, selects the mode. */
+    stroke(IBUS_KEY_Zenkaku,0,TRUE,"",0,-1,NULL);
+    stroke(IBUS_KEY_grave,0,FALSE,"",0,-1,NULL);
+    stroke(IBUS_KEY_Hankaku,0,TRUE,"",0,-1,NULL);
+    stroke(IBUS_KEY_grave,0,TRUE,"`",1,-1,NULL);
+    stroke(IBUS_KEY_Escape,0,TRUE,"",0,-1,NULL);
+    stroke(IBUS_KEY_Zenkaku_Hankaku,IBUS_CONTROL_MASK,FALSE,"",0,-1,NULL);
+    shifted("G");
+    assert(!key(IBUS_KEY_Shift_L,0));
+    assert(!key(IBUS_KEY_Shift_R,IBUS_SHIFT_MASK));
+    assert(!key(IBUS_KEY_Shift_L,IBUS_SHIFT_MASK|IBUS_RELEASE_MASK));
+    assert(!key(IBUS_KEY_Shift_R,IBUS_SHIFT_MASK|IBUS_RELEASE_MASK));
+    stroke('a',0,TRUE,"Ga",2,-1,NULL);
+    stroke(IBUS_KEY_Escape,0,TRUE,"",0,-1,NULL);
+    type("nihongo");assert(key(IBUS_KEY_space,0));
+    content_type(IBUS_INPUT_PURPOSE_PIN,0);
+    stroke('1',0,FALSE,"",0,-1,NULL);
+    stroke(IBUS_KEY_Return,0,FALSE,"",0,-1,NULL);
+    content_type(IBUS_INPUT_PURPOSE_FREE_FORM,0);
+    stroke(IBUS_KEY_Return,0,FALSE,"",0,-1,NULL);
+    assert(commits==before+2);
+}
 static size_t resident_kib(void) {
     FILE *f=fopen("/proc/self/statm","r");
     if(!f) return 0;
@@ -145,6 +232,7 @@ static size_t resident_kib(void) {
 }
 int main(int argc,char **argv) {
     if(argc!=2) {fputs("test_ibus DICTIONARY\n",stderr);return 2;}
+    alarm(90); /* Bound initial authentication as well as later IPC. */
     assert(!socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,pairfd));
     char error_text[256];
     assert(!shizc_sandbox_enter(0,error_text,sizeof(error_text)));
@@ -270,6 +358,7 @@ int main(int argc,char **argv) {
     }
     assert(signals==before_idle); /* no redundant redraw IPC for unchanged UI */
     empty_method("Reset");
+    event_trace();
     /* Sustained real D-Bus dispatch catches lifetime errors and leaks in UI
      * objects. It is still not a graphical compositor/physical-keyboard test. */
     size_t rss_before=resident_kib();

@@ -1,0 +1,103 @@
+name: Debian stable amd64 release
+on:
+  push:
+    tags: ['*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: debian-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.ref_name }}
+
+jobs:
+  build:
+    if: github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify tag and export exactly the pushed source
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/check_release.py "$TAG"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          mkdir "$RUNNER_TEMP"/{source,previous,out}
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/source"
+      - name: Fetch the highest previous amd64 release for the upgrade test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -c '.[]' |
+            python3 tools/check_release.py "$TAG" --previous "$RUNNER_TEMP/previous"
+      - name: Build, test, install, upgrade and purge in a fresh stable container
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --pull=always --platform linux/amd64 -e TAG \
+            -v "$RUNNER_TEMP/source:/src:ro" -v "$RUNNER_TEMP/previous:/previous:ro" \
+            -v "$RUNNER_TEMP/out:/out" debian:stable-slim \
+            bash /src/tools/release-ci.sh --disposable-container
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: shizc-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: verified
+      - name: Publish once against the existing, unchanged tag
+        working-directory: verified
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          deb="shizc_${TAG}_amd64.deb"
+          test "$(sha256sum "$deb")" = "$(cat SHA256SUMS)"
+          test "$(dpkg-deb -f "$deb" Version)" = "$TAG"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[].tag_name' > "$RUNNER_TEMP/releases"
+          if grep -Fxq "$TAG" "$RUNNER_TEMP/releases"; then
+            echo "Release already exists. Refusing to replace assets." >&2
+            exit 1
+          fi
+          # Resolve both lightweight tags and annotated tag objects.
+          ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG")
+          while [[ "$(jq -r .object.type <<< "$ref")" == tag ]]; do
+            sha=$(jq -r .object.sha <<< "$ref")
+            ref=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha")
+          done
+          test "$(jq -r .object.type <<< "$ref")" = commit
+          test "$(jq -r .object.sha <<< "$ref")" = "$COMMIT"
+          gh release create "$TAG" "$deb" SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "shizc $TAG" --generate-notes

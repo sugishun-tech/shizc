@@ -69,6 +69,19 @@ int main(int argc, char **argv) {
         CHECK(compile(argv[1], output, matrix, words, 0) == 1);
         check_unchanged(output); check_no_temps(dir);
     }
+    /* Apply the same validation as the updater, even to excluded records. */
+    const char *bad_records[] = {
+        "b\t1\t1\t0\t\xc0\x80\tSPELLING_CORRECTION",
+        "b\t1\t2\t0\tB\tSPELLING_CORRECTION",
+        "b\t1\t1\t100001\tB\tSPELLING_CORRECTION",
+        "b\t 1\t1\t0\tB", "b\t1\t1\t0000000000001\tB"
+    };
+    for (size_t i = 0; i < sizeof bad_records / sizeof bad_records[0]; ++i) {
+        char data[128]; int n = snprintf(data, sizeof data, "a\t1\t1\t10\tA\n%s", bad_records[i]);
+        CHECK(n > 0 && (size_t)n < sizeof data); file_write(words, data, (size_t)n);
+        CHECK(compile(argv[1], output, matrix, words, 0) == 1);
+        check_unchanged(output); check_no_temps(dir);
+    }
     char huge[8192]; memset(huge, 'x', sizeof huge); file_write(words, huge, sizeof huge);
     CHECK(compile(argv[1], output, matrix, words, 0) == 1); check_unchanged(output);
     unlink(words); CHECK(mkfifo(words, 0600) == 0);

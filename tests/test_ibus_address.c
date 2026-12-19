@@ -60,14 +60,26 @@ static void write_bytes(const char *file,const void *text,size_t size) {
     CHECK(fwrite(text,1,size,f)==size);CHECK(fclose(f)==0);
 }
 int main(void) {
-    const char *good[]={"unix:path=/tmp/ibus-x","unix:abstract=ibus-x",
+    const char *good[]={"unix:path=/tmp/ibus-x","unix:abstract=ibus-x","unix:path=%2Ftmp%2Fbus",
         "unix:path=/tmp/name%3bwith-semicolon,guid=0123456789abcdef0123456789abcdef"};
     const char *bad[]={NULL,"","tcp:host=localhost,port=1","autolaunch:",
         "unix:","unix:path=","unix:notpath=/tmp/ibus", "unix:abstract=",
         "unix:path=/a;unix:path=/b", "unix:path=/a;tcp:host=localhost,port=1",
-        "unix:path=/a,abstract=b", "unix:path=/a,path=/b","unix:path=/tmp/%zz"};
+        "unix:path=/a,abstract=b", "unix:path=/a,path=/b","unix:path=/tmp/%zz",
+        "unix:path=relative", "unix:path=/a,%70ath=/b", "unix:abstract=x,abstract=",
+        "unix:path=/x,guid=1","unix:path=/x,guid=0123456789abcdef0123456789abcdef,guid=0123456789abcdef0123456789abcdef"};
     for(size_t i=0;i<sizeof good/sizeof good[0];++i){CHECK(shizc_ibus_address_is_local(good[i]));++checks;}
     for(size_t i=0;i<sizeof bad/sizeof bad[0];++i){CHECK(!shizc_ibus_address_is_local(bad[i]));++checks;}
+    /* Linux sockaddr_un has 108 bytes including the NUL terminator
+     * (or the initial abstract byte). Measure the decoded endpoint. */
+    char endpoint[256];
+    for(unsigned i=0;i<2;++i) {
+        int n=snprintf(endpoint,sizeof endpoint,"unix:%s%0106u",i?"path=%2F":"abstract=x",0u);
+        CHECK(n>0 && (size_t)n+2<sizeof endpoint);
+        CHECK(shizc_ibus_address_is_local(endpoint));++checks;
+        endpoint[n]='x';endpoint[n+1]=0;
+        CHECK(!shizc_ibus_address_is_local(endpoint));++checks;
+    }
     char file[]="/tmp/shizc-ibus-address-XXXXXX";int fd=mkstemp(file);CHECK(fd>=0);CHECK(close(fd)==0);
     write_address(file,(long)getpid());
     discovery(file,NULL,TRUE,0);

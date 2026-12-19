@@ -1,10 +1,12 @@
 #!/bin/sh
 set -eu
+umask 022
 cd "$(dirname "$0")/.."
 arch=$(dpkg --print-architecture)
 case "$arch" in amd64|arm64) ;; *) printf '%s\n' 'shizc supports Debian amd64/arm64 only' >&2; exit 1;; esac
 version=$(sed -n 's/^#define SHIZC_VERSION "\([0-9][0-9.]*\)"$/\1/p' include/shizc.h)
 if [ -z "$version" ]; then printf '%s\n' 'Cannot determine shizc version' >&2; exit 1; fi
+python3 tools/check_release.py "$version"
 mkdir -p dist
 stage=$(mktemp -d "${TMPDIR:-/tmp}/shizc-package.XXXXXX")
 trap 'rm -rf "$stage"' 0
@@ -38,6 +40,7 @@ cp debian/changelog "$stage/usr/share/doc/shizc/changelog.Debian"
 gzip -n -9 "$stage/usr/share/doc/shizc/changelog.Debian"
 find "$stage" -type d -exec chmod 0755 {} +
 chmod 0644 "$stage/DEBIAN/control"
-export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1796860800}
+SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(dpkg-parsechangelog -S Timestamp)}"
+export SOURCE_DATE_EPOCH
 find "$stage" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 dpkg-deb --root-owner-group --threads-max=2 --build -Zxz "$stage" "dist/shizc_${version}_${arch}.deb"

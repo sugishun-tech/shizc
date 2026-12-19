@@ -1,55 +1,104 @@
-# shizc の通信制限
+# Runtime isolation
 
-対象は Debian amd64 / arm64 の shizc 実行プロセス。辞書コンパイラー、手動で実行する `tools/update_mozc_dictionary.py`、ビルド時のパッケージ取得は対象外。変換にインターネット接続は必要ない。辞書更新スクリプトは明示実行時に公式GitHubへHTTPS接続し、IME本体からは起動されない。
+The Linux sandbox applies to the shizc CLI and IBus engine on Debian
+amd64 and arm64. Conversion uses local data. The build-time dictionary
+compiler, package manager and [manual updater](dictionary-update.md) run
+separately. Only an explicit remote update contacts GitHub for new data.
 
-## 実装
+## Startup and socket policy
 
-`src/sandbox.c` は Linux の seccomp BPF を直接使う。libseccomp、常駐サーバー、root 権限は不要。フィルターの設定・スレッド同期・記述子検査に失敗した場合は入力エンジンの起動を中止する。通信制限を無効にする実行オプションはない。
+`src/sandbox.c` installs Linux seccomp BPF filters directly, without
+libseccomp, a separate daemon or root privileges. Before starting worker
+threads, the process checks `/proc/self/task` and `/proc/self/fd`. It
+rejects inherited non-Unix sockets, including standard streams, and
+inherited io_uring descriptors. An unavailable audit, failed filter or
+failed thread synchronization stops startup. There is no runtime switch
+to disable the sandbox.
 
-起動直後、ワーカースレッドを作る前に `/proc/self/fd` を検査する。標準入出力を含め、継承したソケットは AF_UNIX だけを許す。IPv4、IPv6、その他のソケットや、継承した io_uring は拒否する。`/proc` を検査できない環境では起動しない。
+The process sets `no_new_privs`, lowers the core dump limit to zero and
+sets `PR_SET_DUMPABLE=0`. A syscall allowlist permits read-only opens,
+memory management, local IPC and event-loop operations. Unknown syscalls
+are denied. Both stages require `SECCOMP_FILTER_FLAG_TSYNC` so that the
+second filter also applies to existing GLib and D-Bus threads.
 
-続いて `no_new_privs` を有効にし、コアダンプの上限をゼロにして `PR_SET_DUMPABLE=0` を設定する。読み込み専用の辞書アクセス、メモリー管理、ローカル IPC、イベントループに必要なシステムコールだけを許可する。未知のシステムコールも拒否する。
-
-| 操作 | CLI | IBus 接続準備中 | IBus 接続後 |
+| Operation | CLI | IBus startup | IBus after registration |
 | --- | --- | --- | --- |
-| IPv4 / IPv6 / packet / netlink ソケットの作成 | 拒否 | 拒否 | 拒否 |
-| AF_UNIX ソケット・socketpair の新規作成 | 拒否 | 許可 | 拒否 |
-| 新しい `connect` | 拒否 | 許可 | 拒否 |
-| 既存 AF_UNIX 接続の送受信 | 許可 | 許可 | 許可 |
-| 外部プログラム起動・新しい子プロセス | 拒否 | 拒否 | 拒否 |
-| 共有メモリーのワーカースレッド | 許可 | 許可 | 許可 |
-| `kill(pid, 0)` によるプロセスの存在確認 | 許可 | 許可 | 許可 |
-| 実際のシグナル送信 | 拒否 | 拒否 | 拒否 |
-| io_uring / ptrace / bpf / pidfd_getfd / 名前空間変更 | 拒否 | 拒否 | 拒否 |
-| ファイルの書き込み用オープン・作成 | 拒否 | 拒否 | 拒否 |
-| 既存の標準出力への出力 | 許可 | 許可 | 許可 |
+| New IPv4, IPv6, packet or netlink socket | Deny | Deny | Deny |
+| New AF_UNIX socket or socketpair | Deny | Allow | Deny |
+| `connect` | Deny | Allow | Deny |
+| Existing Unix socket I/O | Allow | Allow | Allow |
+| External program or child process | Deny | Deny | Deny |
+| Shared-memory worker thread | Allow | Allow | Allow |
+| `kill(pid, 0)` liveness query | Allow | Allow | Allow |
+| Sending actual signals via `kill` | Deny | Deny | Deny |
+| io_uring, ptrace, bpf, pidfd_getfd, new namespaces | Deny | Deny | Deny |
+| Creating a file or opening one for writing | Deny | Deny | Deny |
+| Writing to inherited standard output | Allow | Allow | Allow |
 
-IBus は Unix ドメインソケット経由でデスクトップと通信する。バス接続と登録が終わったら、第2段階のフィルターで新しいソケットと接続を禁止する。両段階とも `SECCOMP_FILTER_FLAG_TSYNC` を必須にし、既に動いている GLib / D-Bus スレッドにも同じ制限を掛ける。バスを失った後の自動再接続は許可されない。
+`clone3` passes its flags through a pointer that the filter cannot inspect.
+Returning `ENOSYS` lets glibc fall back to `clone` for threads with
+`CLONE_THREAD`, `CLONE_VM` and `CLONE_SIGHAND` set. The filter rejects
+process creation, `fork`, `vfork`, `execve`, `execveat` and the x32 ABI
+on amd64.
 
-`clone3` はフラグがポインターの先にあり seccomp では検査できないため `ENOSYS` にする。glibc は従来の `clone` に戻り、`CLONE_THREAD | CLONE_VM | CLONE_SIGHAND` を満たすスレッドだけを作れる。`execve`、`execveat`、`fork`、`vfork` とプロセス作成用 `clone` は拒否する。amd64 では x32 ABI への切り替えを拒否する。
+## IBus discovery and handshake
 
-IBusがアドレスファイルから接続先を調べるときは、記録されたデーモンPIDに対して `kill(pid, 0)` で生存を確認する。シグナル番号0はシグナルを送らない問い合わせなので許可する。0.1.0ではこれも拒否していたため、生存中のIBusを存在しないと誤判定し、接続前に終了していた。許可するのは番号0だけであり、実際のシグナル送信やIP通信の許可は追加しない。
+1. `src/startup.c` gives an explicit `IBUS_ADDRESS` priority. An empty
+   override is an error. Otherwise libibus supplies the address filename.
+   shizc opens it with `O_NONBLOCK`, requires a regular file and bounds
+   both file size and bytes read to 16 KiB. It rejects FIFOs, devices,
+   embedded NULs, duplicate records and malformed daemon PIDs. The user
+   dictionary has a separate 4 MiB read limit.
+2. For file discovery, `kill(pid, 0)` checks that the recorded daemon
+   exists and is accessible. This query sends no signal. Version 0.1.0
+   denied the probe and could incorrectly report a missing daemon.
+3. shizc requires one supported local `unix:path` or `unix:abstract`
+   address of at most 4,096 bytes. The decoded endpoint must fit the 107-byte
+   Linux limit. A filesystem path must be absolute and an optional GUID
+   must be unique and valid. GDBus connects, authenticates and
+   performs the bus Hello handshake. A five-second timer requests
+   cancellation if startup stalls. The callback must finish before the
+   attempt returns.
+4. The engine creates a factory and requests its name under `--ibus`,
+   or calls `RegisterComponent` when launched directly. Each registration
+   call has a five-second timeout. After registration, the engine audits
+   descriptors again and seals the socket policy. It exits on bus loss.
+   A fresh instance can connect after the daemon restarts.
 
-0.1.2ではアドレスファイル名の選択にlibibusを使い、内容はshizcが上限付きで読む。`O_NONBLOCK`で開いて通常ファイルであることを確認し、実際の読み込みも16 KiBまでに制限する。FIFO、デバイス、巨大ファイル、不正PIDなどを接続前に拒否する。`IBUS_ADDRESS`が指定されている場合は従来どおり優先する。ユーザー辞書も、事前のファイルサイズだけでなく実際の読み込みを4 MiBまでに制限する。
+## Trust boundary
 
-## 保証の範囲
+The engine has no HTTP, DNS, telemetry, update or URL-launching code.
+The sandbox constrains the input process. It cannot control the OS,
+dynamic loader, desktop services or applications. IBus receives preedit and
+committed text. A browser, for example, can send submitted text to a server.
 
-これは、shizc が自分で IP ソケットを作ったり、外部プログラムを起動して通信したりする経路を制限する実装。HTTP、DNS、テレメトリー、更新、外部 URL 起動のコードは入力エンジンに含めない。
+D-Bus requires `recvmsg`. The filter cannot fully inspect descriptor
+passing via `SCM_RIGHTS` or prevent indirect requests through trusted local
+services. It does not isolate injected code from the entire desktop.
+The engine does not ask services to transmit or store input on its behalf.
 
-IBus / D-Bus、入力先アプリケーション、OS、動的リンクされるライブラリーは信頼境界の外側にある。入力を確定すると、その文字列は通常どおり IBus と入力先アプリケーションに渡る。ブラウザーなどがその文字列を送信することまで、IME のフィルターで止めることはできない。
+Read-only open restrictions leave inherited writable descriptors, swap,
+OS diagnostics and application storage outside the guarantee. Disabling
+dumpability also limits ordinary users' ability to attach a debugger.
 
-Unix ソケットの `recvmsg` は D-Bus に必要なので許可する。Unix ソケット経由の `SCM_RIGHTS` による記述子の受け渡しや、ローカルサービスへの間接的な依頼を、このフィルターだけですべて検査・遮断しているわけではない。悪意あるデスクトップサービス、注入されたコード、侵害済み OS に対して「通信能力が数学的にゼロ」と主張するものではない。通常の実装は通信や入力保存の処理を委譲しない。
+## Tests
 
-ファイルの書き込み用オープンは拒否するが、継承した書き込み可能な記述子、スワップ、OS の診断機能、入力先アプリケーションの保存処理まで制御するものではない。コアダンプを止めるため、起動済みプロセスへの一般ユーザーのデバッガー接続も制限される。
+`make check` installs real filters in isolated subprocesses. Sandbox tests
+cover socket families, inherited IP descriptors, process creation,
+io_uring, read-only opens, existing Unix socket I/O, thread synchronization
+and the amd64 x32 ABI. The PID regression tests check a live PID, `ESRCH`
+for a missing PID and rejection of real signals. The original 0.1.0 filter
+returned `EPERM` for the live PID. The GLib directory check covers
+`g_mkdir_with_parents` on an existing directory without enabling creation.
 
-## 検証
+`tests/test_gio_sandbox.c` authenticates a GDBus client and server over
+a Unix socketpair. After sealing, it tests signal delivery, flushing and
+closing. `tests/test_startup.c` exercises the production handshake and
+registration code. These tests can run when a host permits socketpairs
+but blocks `socket(AF_UNIX, ...)`. Check host restrictions and any `SKIP`
+messages separately from the sandbox results. The 0.1.3 verification host
+already blocked new Unix sockets and ptrace before sandbox setup. The
+[measurement record](measurements.md) describes the current environment.
 
-`make check` の sandbox テストは隔離した子プロセスで実際のカーネルフィルターを動かす。IPv4 / IPv6 / packet / netlink の拒否、標準入力を含む既存 IP ソケットの拒否、外部実行・io_uring の拒否、読み込み専用アクセス、既存 Unix ソケットでの送受信、スレッドへの第2段階フィルターの同期、amd64 での x32 ABI 拒否を確認する。
-
-作成時の実行環境では、shizc のフィルターを掛ける前から `socket(AF_UNIX, ...)` と ptrace がホスト側に拒否されていた。AF_UNIX の新規ソケット作成だけを明示的に SKIP し、利用可能な `socketpair(AF_UNIX, ...)` でローカル IPC の維持と遮断を検証した。ホスト側の拒否を shizc 自身の検証結果と取り違えない。通常の Debian デスクトップでの IBus 起動確認は別途必要になる。
-
-`tests/test_gio_sandbox.c` では、利用可能な Unix socketpair を使って実際の GDBus クライアントとサーバーを認証接続する。GLib ワーカースレッド起動後に通信制限を強化し、メインループで D-Bus シグナルの送信・受信・flush・切断ができることも検証した。デスクトップ IBus 全体の確認とは分けて扱う。
-
-追加の回帰試験は、既存プロセスへの `kill(pid, 0)` が成功し、存在しないPIDは通常の `ESRCH` になり、SIGTERM等の実際のシグナルは引き続き拒否されることを確認する。0.1.0のフィルターに同じ試験を適用すると生存確認が `EPERM` で失敗することも再現した。GLibが既存ディレクトリを確認する `g_mkdir_with_parents` の読み取り専用フォールバックも確認する。新しいディレクトリを作る権限は追加していない。
-
-参考: [Linux kernel: Seccomp BPF](https://www.kernel.org/doc/html/latest/userspace-api/seccomp_filter.html)、[Linux man-pages: seccomp(2)](https://man7.org/linux/man-pages/man2/seccomp.2.html)。
+References include [Linux seccomp BPF](https://www.kernel.org/doc/html/latest/userspace-api/seccomp_filter.html)
+and [seccomp(2)](https://man7.org/linux/man-pages/man2/seccomp.2.html).

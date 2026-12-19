@@ -8,7 +8,7 @@
 static void erase(void *memory, size_t length) {
     /* Debian/glibc guarantees this wipe is not optimized away. Its optimized
      * memory clearing avoids a byte-at-a-time loop over the 128 KiB list on
-     * every commit/reset, while retaining the complete erasure guarantee. */
+     * reset and when leaving conversion. */
     explicit_bzero(memory,length);
 }
 static size_t chars(const char *s) {
@@ -39,18 +39,29 @@ void shizc_session_reset(shizc_session *s) {
 void shizc_session_drain(shizc_session *s) {
     if(s && s->commit[0]) erase(s->commit,sizeof(s->commit));
 }
+static void clear_candidates(shizc_session *s) {
+    erase(&s->candidates,sizeof(s->candidates));
+    s->selected=0;
+}
 static void clear_preedit(shizc_session *s) {
     erase(s->raw,sizeof(s->raw));
     erase(s->literal,sizeof(s->literal));
     erase(s->preedit,sizeof(s->preedit));
-    erase(&s->candidates,sizeof(s->candidates));
-    s->length=s->cursor=s->preedit_cursor=s->selected=0;
+    if(s->spelling[0]) erase(s->spelling,sizeof(s->spelling));
+    erase(s->error,sizeof(s->error));
+    /* Reset zeroes the whole session. Only conversion writes this list, and
+     * every failure or departure from conversion erases the entire list.
+     * Ordinary typing may therefore leave the already empty buffer alone. */
+    if(s->candidates.count) clear_candidates(s);
+    s->stable_input=s->stable_output=s->stable_chars=0;
+    s->length=s->cursor=s->preedit_cursor=0;
     s->temporary_ascii=s->shifted_sequence_count=0;
     s->mode=SZ_EDIT;
 }
 /* Render each roman/literal run separately. Case cannot encode the distinction:
  * after typing Shift+A, subsequent lowercase letters must also remain ASCII.
  * Optional output flags preserve that distinction when editing visible text. */
+enum { TEMPORARY=1, FIXED=2 };
 static int compose(const char *raw,const unsigned char *literal,size_t length,
                    char *output,size_t capacity,unsigned char *output_literal,
                    int finalize) {
@@ -72,36 +83,70 @@ static int compose(const char *raw,const unsigned char *literal,size_t length,
         }
         if(n>=capacity-used) return -1;
         memcpy(output+used,text,n);
-        if(output_literal) memset(output_literal+used,literal[start],n);
+        if(output_literal) {
+            memset(output_literal+used,literal[start],n);
+            /* The pinned www rule emits a fixed w and carries ww. Once the
+             * carry resolves to っ, replaying those fixed w's before っ
+             * would produce another っ. Keep trailing pending w's editable. */
+            if(!literal[start]) {
+                for(size_t i=0;i<n;) {
+                    if(text[i]!='w') {++i;continue;}
+                    size_t a=i;
+                    while(i<n && text[i]=='w') ++i;
+                    if(i-a>=2 && n-i>=3 && !memcmp(text+i,"っ",3))
+                        memset(output_literal+used+a,FIXED,i-a);
+                }
+            }
+        }
         used+=n;start=end;
     }
     output[used]='\0';
     if(output_literal) output_literal[used]=0;
     return (int)used;
 }
+static const char *spelling(const shizc_session *s) {
+    return s->spelling[0]?s->spelling:s->raw;
+}
+/* F6-F8 explicitly reinterpret temporary English as roman input. Preserve
+ * already resolved ASCII output when the user has edited the visible text. */
+static int kana_reading(const shizc_session *s,char *output,size_t capacity) {
+    const char *text=spelling(s);
+    size_t length=strlen(text);
+    unsigned char fixed[SHIZC_MAX_INPUT];
+    for(size_t i=0;i<length;++i) fixed[i]=text==s->raw && s->literal[i]==FIXED;
+    return compose(text,fixed,length,output,capacity,NULL,1);
+}
+static void clear_raw_tail(shizc_session *s,size_t length) {
+    if(s->length>length) {
+        erase(s->raw+length+1,s->length-length);
+        erase(s->literal+length+1,s->length-length);
+    }
+}
 static int refresh(shizc_session *s) {
+    s->stable_input=s->stable_output=s->stable_chars=0;
+    if(s->mode!=SZ_CONVERTED && s->candidates.count) clear_candidates(s);
     char reading[SHIZC_MAX_OUTPUT];
+    size_t old=strlen(s->preedit);
     int n;
     if(s->mode==SZ_CONVERTED) {
         if(s->selected>=s->candidates.count) return failure(s,"Invalid candidate index");
-        memcpy(s->preedit,s->candidates.items[s->selected].text,
-               strlen(s->candidates.items[s->selected].text)+1);
-        s->preedit_cursor=chars(s->preedit);
-        return 0;
-    }
-    if(s->mode==SZ_EDIT) {
+        const char *text=s->candidates.items[s->selected].text;
+        n=(int)strlen(text);
+        memcpy(s->preedit,text,(size_t)n+1);
+    } else if(s->mode==SZ_EDIT) {
         n=compose(s->raw,s->literal,s->length,s->preedit,sizeof(s->preedit),NULL,0);
     } else if(s->mode==SZ_FULL_ASCII || s->mode==SZ_ASCII) {
-        n=shizc_latin(s->raw,s->preedit,sizeof(s->preedit),s->mode==SZ_FULL_ASCII);
+        n=shizc_latin(spelling(s),s->preedit,sizeof(s->preedit),s->mode==SZ_FULL_ASCII);
     } else {
         /* Explicit F6/F7/F8 conversion finalizes a pending n. */
-        n=shizc_romaji(s->raw,reading,sizeof(reading),1);
+        n=kana_reading(s,reading,sizeof(reading));
         if(n<0) return failure(s,"Input cannot be represented");
         if(s->mode==SZ_KATAKANA || s->mode==SZ_HALF_KATAKANA)
             n=shizc_katakana(reading,s->preedit,sizeof(s->preedit),s->mode==SZ_HALF_KATAKANA);
-        else n=shizc_hiragana(reading,s->preedit,sizeof(s->preedit));
+        else memcpy(s->preedit,reading,(size_t)n+1);
     }
     if(n<0) return failure(s,"Output limit reached");
+    if(old>(size_t)n) erase(s->preedit+n+1,old-(size_t)n);
     if(s->mode==SZ_EDIT && s->cursor<s->length) {
         char converted[SHIZC_MAX_OUTPUT];
         if(compose(s->raw,s->literal,s->cursor,converted,sizeof(converted),NULL,0)<0)
@@ -124,7 +169,10 @@ static int materialize(shizc_session *s) {
     size_t n=(size_t)size;
     size_t p=0,c=0;
     while(p<n && c<s->preedit_cursor) {p=next(s->preedit,n,p);++c;}
+    if(!s->spelling[0] && strcmp(s->raw,raw))
+        memcpy(s->spelling,s->raw,s->length+1);
     memcpy(s->raw,raw,n+1);memcpy(s->literal,literal,n+1);
+    clear_raw_tail(s,n);
     s->length=n;s->cursor=p;
     return 0;
 }
@@ -167,19 +215,20 @@ static int convert(shizc_session *s,shizc_engine *engine,int direction) {
     }
     if(!engine) return failure(s,"Conversion dictionary is unavailable");
     char reading[SHIZC_MAX_INPUT];
-    if(s->mode==SZ_EDIT) {
+    if(s->mode==SZ_EDIT || s->mode==SZ_ASCII || s->mode==SZ_FULL_ASCII) {
         if(compose(s->raw,s->literal,s->length,reading,sizeof(reading),NULL,1)<0)
             return failure(s,"Input limit reached");
-    } else if(shizc_romaji(s->raw,reading,sizeof(reading),1)<0 ||
-              shizc_hiragana(reading,reading,sizeof(reading))<0) {
+    } else if(kana_reading(s,reading,sizeof(reading))<0) {
         return failure(s,"Input limit reached");
     }
     if(shizc_convert(engine,reading,&s->candidates,s->error,sizeof(s->error))<0) {
         /* Engine error text must not contain input data; clear candidates. */
-        erase(&s->candidates,sizeof(s->candidates));
+        clear_candidates(s);
         return failure(s,"Conversion failed; input was preserved");
     }
-    if(!s->candidates.count) return failure(s,"No conversion candidates");
+    if(!s->candidates.count) {
+        clear_candidates(s);return failure(s,"No conversion candidates");
+    }
     s->mode=SZ_CONVERTED;s->selected=0;
     return refresh(s)<0?-1:1;
 }
@@ -200,8 +249,56 @@ static void input_mode_at_cursor(shizc_session *s) {
     if(s->cursor) {
         unsigned previous_literal=s->literal[previous(s->raw,s->cursor)];
         if(s->cursor==s->length || previous_literal==s->literal[s->cursor])
-            s->temporary_ascii=previous_literal;
+            s->temporary_ascii=previous_literal==TEMPORARY;
     }
+}
+/* Stage a replacement and render before changing the session. Even a deletion
+ * may expand UTF-8 when newly adjacent keys close an unfinished roman chunk. */
+static int replace(shizc_session *s,size_t from,size_t to,const char *text,
+                   size_t bytes,unsigned temporary_ascii) {
+    char trial[SHIZC_MAX_INPUT],rendered[SHIZC_MAX_INPUT];
+    unsigned char literal[SHIZC_MAX_INPUT];
+    size_t length=s->length-(to-from)+bytes,cursor=from+bytes;
+    if(!length) {clear_preedit(s);return 1;}
+    if(length>=sizeof(trial)) return failure(s,"Input limit reached");
+    int append=from==s->length;
+    size_t start=append?s->stable_input:0;
+    size_t prefix=append?s->stable_output:0;
+    memcpy(trial+start,s->raw+start,from-start);
+    memcpy(literal+start,s->literal+start,from-start);
+    memcpy(trial+from,text,bytes);
+    memset(literal+from,(int)temporary_ascii,bytes);
+    memcpy(trial+cursor,s->raw+to,s->length-to+1);
+    memcpy(literal+cursor,s->literal+to,s->length-to+1);
+    int n=compose(trial+start,literal+start,length-start,rendered,
+                  sizeof(rendered)-prefix,NULL,0);
+    if(n<0) return failure(s,"Input limit reached");
+    size_t caret=(append?s->stable_chars:0)+chars(rendered);
+    if(cursor<length) {
+        char left[SHIZC_MAX_OUTPUT];
+        if(compose(trial,literal,cursor,left,sizeof(left),NULL,0)<0)
+            return failure(s,"Invalid input cursor");
+        size_t before=chars(left);
+        if(before<caret) caret=before;
+    }
+    if(s->spelling[0]) erase(s->spelling,sizeof(s->spelling));
+    memcpy(s->raw+from,trial+from,length-from+1);
+    memcpy(s->literal+from,literal+from,length-from+1);
+    clear_raw_tail(s,length);
+    s->length=length;s->cursor=cursor;
+    size_t old=strlen(s->preedit+prefix);
+    memcpy(s->preedit+prefix,rendered,(size_t)n+1);
+    if(old>(size_t)n) erase(s->preedit+prefix+n+1,old-(size_t)n);
+    s->preedit_cursor=caret;
+    /* All trie prefixes are ASCII and are emitted verbatim while pending.
+     * A final non-ASCII byte or literal therefore closes every roman chunk.
+     * Reuse that prefix on append only. An edit or refresh invalidates it. */
+    if(!append) s->stable_input=s->stable_output=s->stable_chars=0;
+    else if(temporary_ascii || (n && (unsigned char)rendered[n-1]>=0x80)) {
+        s->stable_input=length;s->stable_output=prefix+(size_t)n;
+        s->stable_chars=caret;
+    }
+    return 1;
 }
 int shizc_session_key(shizc_session *s,shizc_engine *engine,
                      enum shizc_key key,uint32_t cp,unsigned modifiers) {
@@ -243,17 +340,13 @@ int shizc_session_key(shizc_session *s,shizc_engine *engine,
         size_t from=s->cursor,to=s->cursor;
         if(key==SZ_KEY_BACKSPACE) from=previous(s->raw,from);
         else to=next(s->raw,s->length,to);
-        if(key==SZ_KEY_BACKSPACE) {s->cursor=from;input_mode_at_cursor(s);}
-        memmove(s->raw+from,s->raw+to,s->length-to+1);
-        memmove(s->literal+from,s->literal+to,s->length-to+1);
-        size_t old=s->length;
-        s->length-=to-from;s->cursor=from;
-        if(old>s->length) {
-            erase(s->raw+s->length+1,old-s->length);
-            erase(s->literal+s->length+1,old-s->length);
-        }
+        /* Backspace inherits the mode at the left of the removed character.
+         * Deleting the first kana after a Shift tap must not revive ASCII. */
+        int stay_ascii=from && s->literal[from-1]==TEMPORARY && s->literal[from]==TEMPORARY;
+        if(replace(s,from,to,"",0,0)<0) return -1;
         if(key==SZ_KEY_DELETE) input_mode_at_cursor(s);
-        return refresh(s)<0?-1:1;
+        else {s->temporary_ascii=stay_ascii;s->shifted_sequence_count=0;}
+        return 1;
     }
     if(key==SZ_KEY_LEFT || key==SZ_KEY_RIGHT || key==SZ_KEY_HOME || key==SZ_KEY_END) {
         if(!s->length) return 0;
@@ -283,7 +376,6 @@ int shizc_session_key(shizc_session *s,shizc_engine *engine,
     char encoded[4];size_t bytes=encode(cp,encoded);
     if(!bytes) return failure(s,"Invalid Unicode input");
     if(s->mode!=SZ_EDIT && shizc_session_commit(s)<0) return -1;
-    if(bytes>=sizeof(s->raw)-s->length) return failure(s,"Input limit reached");
     unsigned temporary_ascii=s->temporary_ascii,sequence=s->shifted_sequence_count;
     int caps=(modifiers&SZ_MOD_CAPS)!=0;
     int upper=cp>='A' && cp<='Z',lower=cp>='a' && cp<='z';
@@ -295,28 +387,7 @@ int shizc_session_key(shizc_session *s,shizc_engine *engine,
         if(sequence>1) temporary_ascii=0;
         sequence=0;
     } else sequence=0;
-    char trial[SHIZC_MAX_INPUT],rendered[SHIZC_MAX_INPUT];
-    unsigned char literal[SHIZC_MAX_INPUT];
-    memcpy(trial,s->raw,s->cursor);
-    memcpy(literal,s->literal,s->cursor);
-    memcpy(trial+s->cursor,encoded,bytes);
-    memset(literal+s->cursor,(int)temporary_ascii,bytes);
-    memcpy(trial+s->cursor+bytes,s->raw+s->cursor,s->length-s->cursor+1);
-    memcpy(literal+s->cursor+bytes,s->literal+s->cursor,s->length-s->cursor+1);
-    int n=compose(trial,literal,s->length+bytes,rendered,sizeof(rendered),NULL,0);
-    if(n<0) return failure(s,"Input limit reached");
-    size_t preedit_cursor=chars(rendered);
-    if(s->cursor<s->length) {
-        char prefix[SHIZC_MAX_OUTPUT];
-        if(compose(trial,literal,s->cursor+bytes,prefix,sizeof(prefix),NULL,0)<0)
-            return failure(s,"Invalid input cursor");
-        size_t prefix_chars=chars(prefix);
-        if(prefix_chars<preedit_cursor) preedit_cursor=prefix_chars;
-    }
-    memcpy(s->raw,trial,s->length+bytes+1);
-    memcpy(s->literal,literal,s->length+bytes+1);
-    s->length+=bytes;s->cursor+=bytes;
+    if(replace(s,s->cursor,s->cursor,encoded,bytes,temporary_ascii)<0) return -1;
     s->temporary_ascii=temporary_ascii;s->shifted_sequence_count=sequence;
-    memcpy(s->preedit,rendered,(size_t)n+1);s->preedit_cursor=preedit_cursor;
     return 1;
 }

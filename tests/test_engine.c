@@ -61,6 +61,18 @@ static void corruption_tests(const char *path) {
     size_t n = (size_t)length; unsigned char *original = malloc(n), *copy = malloc(n);
     CHECK(original && copy); CHECK(fread(original, 1, n, f) == n); fclose(f);
     char tmp[] = "/tmp/shizc-corrupt-XXXXXX", error[256]; int fd = mkstemp(tmp); CHECK(fd >= 0);
+    /* Verify bounds independently of the checksum for key/word offsets,
+       first-word indices and counts. */
+    const size_t fields[] = {SHZ_HEADER, SHZ_HEADER + 4, SHZ_HEADER + 8, shz_u64(original + 32)};
+    for (size_t i = 0; i < sizeof fields / sizeof fields[0]; ++i) {
+        memcpy(copy, original, n);
+        shz_p32(copy + fields[i], UINT32_MAX);
+        uint64_t h = shz_hash(SHZ_FNV_OFFSET, copy, 88);
+        shz_p64(copy + 88, shz_hash(h, copy + SHZ_HEADER, n - SHZ_HEADER));
+        CHECK(lseek(fd, 0, SEEK_SET) == 0); write_all(fd, copy, n);
+        CHECK(shizc_engine_open(tmp, NULL, error, sizeof error) == NULL);
+        CHECK(strstr(error, "invalid or unsupported") != NULL);
+    }
     /* Both random byte damage and plausible headers with recomputed checksums. */
     for (unsigned round = 0; round < 120; ++round) {
         memcpy(copy, original, n);
@@ -89,7 +101,8 @@ static void corruption_tests(const char *path) {
 static void user_index_tests(const char *path) {
     char error[256], user[] = "/tmp/shizc-user-index-XXXXXX";
     int fd = mkstemp(user); CHECK(fd >= 0);
-    const char *entries = "ねこ\tZ-first\nねこ\tA-second\nねこ\tZ-first\n"
+    const char *entries = "ねこ\tZ-first\r\nねこ\tA-second\nねこ\tZ-first\n"
+                          "ねこ\tD-third\nねこ\tB-fourth\n"
                           "abc\tAlphabet\na\tLetter\nab\tPrefix\n"
                           "あい\tLongKana\nあ\tShortKana\n";
     write_all(fd, entries, strlen(entries)); CHECK(close(fd) == 0);
@@ -97,7 +110,10 @@ static void user_index_tests(const char *path) {
     shizc_result *r = calloc(1, sizeof *r); CHECK(r);
     CHECK(shizc_convert(e, "ねこ", r, error, sizeof error) == 0);
     CHECK(!strcmp(r->items[0].text, "Z-first"));
-    CHECK(has(r, "A-second")); check_results(r, "ねこ");
+    CHECK(r->count >= 4);
+    CHECK(!strcmp(r->items[1].text, "A-second"));
+    CHECK(!strcmp(r->items[2].text, "D-third"));
+    CHECK(!strcmp(r->items[3].text, "B-fourth")); check_results(r, "ねこ");
     const char *readings[] = {"a", "ab", "abc", "あ", "あい"};
     const char *surfaces[] = {"Letter", "Prefix", "Alphabet", "ShortKana", "LongKana"};
     for (size_t i = 0; i < sizeof readings / sizeof *readings; ++i) {
@@ -105,6 +121,18 @@ static void user_index_tests(const char *path) {
         CHECK(has(r, surfaces[i])); check_results(r, readings[i]);
     }
     shizc_engine_close(e);
+    fd = open(user, O_WRONLY | O_TRUNC); CHECK(fd >= 0);
+    /* When there are more registrations than slots, keep the earliest ones. */
+    for (unsigned i = 0; i < 40; ++i) CHECK(dprintf(fd, "した\titem-%u\n", i) > 0);
+    CHECK(close(fd) == 0);
+    e = shizc_engine_open(path, user, error, sizeof error); CHECK(e);
+    CHECK(shizc_convert(e, "した", r, error, sizeof error) == 0);
+    CHECK(r->count == SHIZC_MAX_CANDIDATES);
+    for (unsigned i = 0; i < SHIZC_MAX_CANDIDATES - 1; ++i) {
+        char expected[32]; snprintf(expected, sizeof expected, "item-%u", i);
+        CHECK(!strcmp(r->items[i].text, expected));
+    }
+    check_results(r, "した"); shizc_engine_close(e);
     fd = open(user, O_WRONLY | O_TRUNC); CHECK(fd >= 0);
     for (unsigned i = 0; i < 4096; ++i) write_all(fd, "あ\t🧪-only\n", strlen("あ\t🧪-only\n"));
     CHECK(close(fd) == 0);
@@ -179,7 +207,7 @@ static void deadline_tests(const char *path) {
     CHECK(r->count >= 4); CHECK(!strcmp(r->items[0].text, "亜伊"));
     check_results(r, reading); free(r); shizc_engine_close(e);
 }
-static void branching_limit_test(void) {
+static void branching_limit_test(int dense) {
     /* A valid high-branching dictionary exercises the bounded failure path,
        including a second conversion on the same engine after it aborts. */
     enum { POS = 256, WORDOFF = SHZ_HEADER + SHZ_KEY_SIZE,
@@ -195,7 +223,7 @@ static void branching_limit_test(void) {
     memcpy(data + STROFF, "a\0x\0", 4);
     for (unsigned i = 0; i < POS; ++i) {
         unsigned char *word = data + WORDOFF + i * SHZ_WORD_SIZE;
-        shz_p32(word, 2); shz_p32(word + 4, 100); shz_p16(word + 8, (uint16_t)i);
+        shz_p32(word, 2); shz_p32(word + 4, 100); shz_p16(word + 8, (uint16_t)(dense ? i : 1));
         shz_p16(word + 10, (uint16_t)i); shz_p16(word + 12, 1);
     }
     uint64_t hash = shz_hash(SHZ_FNV_OFFSET, data, 88);
@@ -206,15 +234,104 @@ static void branching_limit_test(void) {
     shizc_engine *e = shizc_engine_open(path, NULL, error, sizeof error); CHECK(e);
     shizc_result *r = calloc(1, sizeof *r); CHECK(r);
     char reading[701]; memset(reading, 'a', sizeof reading - 1); reading[sizeof reading - 1] = 0;
+    /* Hold time constant. With 256 left POS the transition budget is
+       exhausted first, with just one the lattice hits the node limit. */
+    clock_calls = 0; clock_expire_after = UINT32_MAX;
     CHECK(shizc_convert(e, reading, r, error, sizeof error) == -1);
-    CHECK(r->count == 0); CHECK(strstr(error, "limit exceeded") != NULL);
+    CHECK(r->count == 0); CHECK(strstr(error, "resource limit exceeded") != NULL);
+    clock_calls = clock_expire_after = 0;
     CHECK(shizc_convert(e, "aa", r, error, sizeof error) == 0);
     CHECK(!strcmp(r->items[0].text, "xx")); check_results(r, "aa");
     free(r); shizc_engine_close(e); CHECK(unlink(path) == 0);
 }
+/* Independent forward enumeration for every 1..4-kana input over あいうえお.
+   Mirror the small fixture as plain words, not the compiled indices. Include
+   negative costs, an equal-cost pair, two paths yielding 亜伊 and unknown お. */
+typedef struct { char text[13]; int cost; } Path;
+typedef struct { Path paths[128]; size_t count; } Paths;
+static void enumerate(Paths *out, const char *reading, int prev, int cost, char *text, size_t used) {
+    static const int transition[3][3] = {{0, 10, 50}, {20, 30, 40}, {60, 70, 80}};
+    static const struct { const char *key, *surface; int left, right, cost; } words[] = {
+        {"あ", "亜", 1, 2, 100}, {"あ", "阿", 1, 2, 200}, {"い", "伊", 1, 1, 100},
+        {"あい", "愛", 2, 2, 500}, {"あい", "亜伊", 1, 1, 400}, {"え", "絵", 2, 1, -50},
+        {"う", "宇", 1, 1, 100}, {"う", "羽", 2, 2, 20}
+    };
+    if (!*reading) {
+        text[used] = 0;
+        cost += transition[prev][0];
+        for (size_t i = 0; i < out->count; ++i) {
+            if (strcmp(text, out->paths[i].text)) continue;
+            if (cost < out->paths[i].cost) out->paths[i].cost = cost;
+            return;
+        }
+        CHECK(out->count < sizeof out->paths / sizeof out->paths[0]);
+        Path *p = &out->paths[out->count++];
+        memcpy(p->text, text, used + 1);
+        p->cost = cost;
+        return;
+    }
+    for (size_t i = 0; i < sizeof words / sizeof words[0]; ++i) {
+        size_t n = strlen(words[i].key), v = strlen(words[i].surface);
+        if (strncmp(reading, words[i].key, n)) continue;
+        memcpy(text + used, words[i].surface, v);
+        enumerate(out, reading + n, words[i].right,
+                  cost + transition[prev][words[i].left] + words[i].cost, text, used + v);
+    }
+    memcpy(text + used, reading, 3);
+    enumerate(out, reading + 3, 1, cost + transition[prev][1] + 14000, text, used + 3);
+}
+static int by_cost(const void *a, const void *b) {
+    return ((const Path *)a)->cost - ((const Path *)b)->cost;
+}
+static void oracle_tests(shizc_engine *e, shizc_result *r) {
+    char error[256];
+    for (unsigned len = 1, total = 5; len <= 4; ++len, total *= 5) {
+        for (unsigned code = 0; code < total; ++code) {
+            char reading[13] = {0}, text[13]; unsigned value = code;
+            for (unsigned i = 0; i < len; ++i, value /= 5)
+                memcpy(reading + 3 * i, "あいうえお" + 3 * (value % 5), 3);
+            Paths expected = {0};
+            enumerate(&expected, reading, 0, 0, text, 0);
+            qsort(expected.paths, expected.count, sizeof(Path), by_cost);
+            CHECK(shizc_convert(e, reading, r, error, sizeof error) == 0);
+            check_results(r, reading);
+            size_t limit = expected.count;
+            if (limit >= SHIZC_MAX_CANDIDATES) limit = SHIZC_MAX_CANDIDATES - 1;
+            CHECK(r->count >= limit);
+            int raw = 0;
+            for (size_t i = 0; i < limit; ++i) {
+                const shizc_candidate *c = &r->items[i];
+                CHECK(c->cost == expected.paths[i].cost);
+                /* Tied paths need not be returned in qsort order. */
+                size_t j = 0;
+                while (j < expected.count && strcmp(c->text, expected.paths[j].text)) ++j;
+                CHECK(j < expected.count && c->cost == expected.paths[j].cost);
+                if (!strcmp(c->text, reading)) raw = 1;
+            }
+            CHECK(r->count == limit + !raw);
+            if (!raw) CHECK(!strcmp(r->items[limit].text, reading));
+        }
+    }
+    CHECK(shizc_convert(e, "う", r, error, sizeof error) == 0);
+    CHECK(!strcmp(r->items[0].text, "宇") && !strcmp(r->items[1].text, "羽"));
+    /* Exercise negative priorities for both the Viterbi path and A*. */
+    CHECK(shizc_convert(e, "xう", r, error, sizeof error) == 0);
+    CHECK(r->count >= 2 && r->items[0].cost == -870 && r->items[1].cost == -840);
+    CHECK(!strcmp(r->items[1].text, "0123456789abcdefghijklmnopqrstuv宇"));
+    /* x expands to 32 bytes, y to 31. Stay exact at 4095, fail at 4096,
+       then convert again on the same engine without retaining stale state. */
+    char input[129]; memset(input, 'x', 128); input[128] = 0;
+    CHECK(shizc_convert(e, input, r, error, sizeof error) == -1);
+    CHECK(!r->count && strstr(error, "output limit"));
+    input[127] = 'y';
+    CHECK(shizc_convert(e, input, r, error, sizeof error) == 0);
+    CHECK(strlen(r->items[0].text) == SHIZC_MAX_OUTPUT - 1);
+    check_results(r, input);
+}
 static void fixture_tests(const char *path) {
     char error[256]; shizc_engine *e = shizc_engine_open(path, NULL, error, sizeof error); CHECK(e);
     shizc_result *r = calloc(1, sizeof *r); CHECK(r);
+    oracle_tests(e, r);
     CHECK(shizc_convert(e, "あい", r, error, sizeof error) == 0);
     CHECK(r->count >= 4);
     CHECK(strcmp(r->items[0].text, "亜伊") == 0 && r->items[0].cost == 300);
@@ -273,6 +390,6 @@ int main(int argc, char **argv) {
     free(r); shizc_engine_close(e);
     user_exact_tests(argv[1]);
     if (argc > 2) fixture_tests(argv[2]);
-    branching_limit_test();
+    branching_limit_test(0); branching_limit_test(1);
     printf("engine: %u checks passed\n", checks); return 0;
 }

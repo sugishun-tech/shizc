@@ -17,9 +17,14 @@ enum shizc_mode { SZ_EDIT, SZ_CONVERTED, SZ_HIRAGANA, SZ_KATAKANA,
                    SZ_HALF_KATAKANA, SZ_FULL_ASCII, SZ_ASCII };
 typedef struct {
     char raw[SHIZC_MAX_INPUT];
-    /* Literal ASCII bytes from Mozc-style temporary alphanumeric input.
+    /* ASCII bytes from temporary alphanumeric input (1) or fixed output (2).
      * Keep this independently of output mode so F6/Esc can restore composition. */
     unsigned char literal[SHIZC_MAX_INPUT];
+    /* Navigation works on visible characters. Preserve the original keystrokes
+     * for width previews until the next successful text change. */
+    char spelling[SHIZC_MAX_INPUT];
+    /* Prefix ending at a closed chunk, reusable for end-of-line appends. */
+    size_t stable_input, stable_output, stable_chars;
     unsigned temporary_ascii, shifted_sequence_count;
     size_t length, cursor;
     char preedit[SHIZC_MAX_OUTPUT];

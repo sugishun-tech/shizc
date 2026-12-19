@@ -47,9 +47,13 @@ static uint32_t append(Bytes *b, const void *p, size_t n) {
     b->len = need; return at;
 }
 static int number(const char *s, long min, long max, long *out) {
+    /* Match the updater's optional sign and 1..12 ASCII digits. strtol
+       alone would also accept whitespace, including control characters. */
+    const char *digits = s + (*s == '+' || *s == '-');
+    if (*digits < '0' || *digits > '9') return 0;
     char *end; errno = 0;
     long x = strtol(s, &end, 10);
-    if (errno || !*s || *end || x < min || x > max) return 0;
+    if (errno || *end || end - digits > 12 || x < min || x > max) return 0;
     *out = x; return 1;
 }
 static int line_read(FILE *f, char *line, size_t cap, const char *path, size_t *lineno) {
@@ -94,10 +98,8 @@ static void load_records(const char *path, uint32_t pos, size_t *skipped) {
             *p = 0; fields[count++] = p + 1;
         }
         if (count < 5) input_error(path, lineno, "expected reading, lid, rid, cost, surface");
-        if (count == 6) {
-            if (strcmp(fields[5], "SPELLING_CORRECTION")) input_error(path, lineno, "unknown entry flag");
-            ++*skipped; continue;
-        }
+        if (count == 6 && strcmp(fields[5], "SPELLING_CORRECTION"))
+            input_error(path, lineno, "unknown entry flag");
         size_t kn = strlen(fields[0]), vn = strlen(fields[4]);
         if (!kn || !vn || kn >= SHIZC_MAX_INPUT || vn >= SHIZC_MAX_OUTPUT ||
             !shz_valid_text(fields[0], kn) || !shz_valid_text(fields[4], vn))
@@ -107,6 +109,7 @@ static void load_records(const char *path, uint32_t pos, size_t *skipped) {
             !number(fields[2], 0, pos - 1, &rid) ||
             !number(fields[3], -100000, 100000, &cost))
             input_error(path, lineno, "invalid POS/cost");
+        if (count == 6) { ++*skipped; continue; }
         if (nrecords >= SHZ_MAX_RECORDS) fail("too many dictionary entries");
         if (nrecords == caprecords) {
             caprecords = caprecords ? caprecords * 2 : 65536;

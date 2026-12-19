@@ -34,7 +34,7 @@ typedef struct {
     IBusLookupTable *lookup_table;
     guint preedit_cursor, shift_keys;
     gboolean ui_valid, preedit_visible, shift_tap;
-    gboolean japanese, sensitive;
+    gboolean japanese, sensitive, focused, disabled;
 } ShizcIBus;
 typedef struct { IBusEngineClass parent; } ShizcIBusClass;
 static shizc_engine *converter;
@@ -130,12 +130,17 @@ static void update(ShizcIBus *self) {
     self->ui_valid=TRUE;
     update_mode(self);
 }
+static gboolean accepting_input(const ShizcIBus *self) {
+    /* A queued event after FocusOut/Disable belongs to the previous field.
+     * Do not let it rebuild composition for the next focused client. */
+    return self->focused && !self->disabled && !self->sensitive;
+}
 static void toggle(ShizcIBus *self) {
-    if(self->sensitive) return;
+    if(!accepting_input(self)) return;
     if(self->session->length && shizc_session_commit(self->session)<0) {update(self);return;}
     self->shift_keys=0;self->shift_tap=FALSE;
     self->japanese=!self->japanese;
-    update(self);update_mode(self);
+    update(self);
 }
 static enum shizc_key key_for(guint keyval) {
     switch(keyval) {
@@ -170,7 +175,7 @@ static gboolean process_key(IBusEngine *base,guint keyval,guint keycode,guint st
     if(state&IBUS_MOD1_MASK) mods|=SZ_MOD_ALT;
     if(state&(IBUS_SUPER_MASK|IBUS_HYPER_MASK|IBUS_META_MASK|IBUS_MOD4_MASK)) mods|=SZ_MOD_SUPER;
     if(state&IBUS_LOCK_MASK) mods|=SZ_MOD_CAPS;
-    if(self->sensitive) {self->shift_keys=0;self->shift_tap=FALSE;return FALSE;}
+    if(!accepting_input(self)) return FALSE;
     /* A bare Shift is a tap on release. Releasing Shift after typing must not
      * leave temporary ASCII mode while a word such as "Google" is being typed.
      * Track both physical Shift keys and discard stale state after focus loss
@@ -185,13 +190,13 @@ static gboolean process_key(IBusEngine *base,guint keyval,guint keycode,guint st
                 self->shift_tap=FALSE;
                 if(tap && self->japanese) {
                     int result=shizc_session_key(self->session,converter,SZ_KEY_SHIFT,0,mods&SZ_MOD_CAPS);
-                    if(result) {update(self);update_mode(self);}
+                    if(result) update(self);
                     return result!=0;
                 }
             }
         } else {
             if(!self->shift_keys) self->shift_tap=!shortcut;
-            else if(shortcut) self->shift_tap=FALSE;
+            else if(shortcut || !(self->shift_keys&bit)) self->shift_tap=FALSE;
             self->shift_keys|=bit;
         }
         return FALSE;
@@ -200,8 +205,8 @@ static gboolean process_key(IBusEngine *base,guint keyval,guint keycode,guint st
     if(!(state&IBUS_SHIFT_MASK)) self->shift_keys=0;
     if(state&IBUS_RELEASE_MASK) return FALSE;
     unsigned shortcuts=mods&~(unsigned)SZ_MOD_CAPS;
-    if(!shortcuts && (keyval==IBUS_KEY_Zenkaku_Hankaku || keyval==IBUS_KEY_Hankaku ||
-                 keyval==IBUS_KEY_Eisu_toggle)) {toggle(self);return TRUE;}
+    if(!shortcuts && (keyval==IBUS_KEY_Zenkaku_Hankaku || keyval==IBUS_KEY_Zenkaku ||
+                 keyval==IBUS_KEY_Hankaku || keyval==IBUS_KEY_Eisu_toggle)) {toggle(self);return TRUE;}
     if(!shortcuts && (keyval==IBUS_KEY_Hiragana || keyval==IBUS_KEY_Hiragana_Katakana)) {
         self->japanese=TRUE; update_mode(self);
         if(self->session->length) {
@@ -214,16 +219,17 @@ static gboolean process_key(IBusEngine *base,guint keyval,guint keycode,guint st
     uint32_t cp=(uint32_t)ibus_keyval_to_unicode(keyval);
     if(key==SZ_KEY_TEXT && !cp) return FALSE;
     int result=shizc_session_key(self->session,converter,key,cp,mods);
-    if(result) {update(self);update_mode(self);}
+    if(result) update(self);
     return result!=0;
 }
 static void reset(IBusEngine *base) {
     ShizcIBus *self=(ShizcIBus*)base;
     self->shift_keys=0;self->shift_tap=FALSE;
-    shizc_session_reset(self->session);update(self);update_mode(self);
+    shizc_session_reset(self->session);update(self);
 }
 static void focus_in(IBusEngine *base) {
     ShizcIBus *self=(ShizcIBus*)base;
+    self->focused=TRUE;
     guint purpose=0,hints=0;
     ibus_engine_get_content_type(base,&purpose,&hints);
     /* PRIVATE disables learning; this engine never learns. PASSWORD/PIN bypass it. */
@@ -232,10 +238,11 @@ static void focus_in(IBusEngine *base) {
     self->sensitive=sensitive;self->shift_keys=0;self->shift_tap=FALSE;
     forget_ui(self);
     ibus_engine_register_properties(base,self->properties);
-    update_mode(self);update(self);
+    update(self);
 }
 static void focus_out(IBusEngine *base) {
     ShizcIBus *self=(ShizcIBus*)base;
+    self->focused=FALSE;
     /* The COMMIT focus policy above is handled by IBus before this callback. */
     shizc_session_reset(self->session);
     self->shift_keys=0;self->shift_tap=FALSE;
@@ -243,8 +250,15 @@ static void focus_out(IBusEngine *base) {
     ibus_engine_hide_lookup_table(base);
     ibus_engine_hide_auxiliary_text(base);
 }
-static void enable(IBusEngine *base) {focus_in(base);}
-static void disable(IBusEngine *base) {reset(base);}
+static void enable(IBusEngine *base) {
+    ShizcIBus *self=(ShizcIBus*)base;
+    self->disabled=FALSE;
+    if(self->focused) focus_in(base);
+}
+static void disable(IBusEngine *base) {
+    ((ShizcIBus*)base)->disabled=TRUE;
+    reset(base);
+}
 static void content_type(IBusEngine *base,guint purpose,guint hints) {
     (void)hints;
     ShizcIBus *self=(ShizcIBus*)base;
@@ -252,7 +266,7 @@ static void content_type(IBusEngine *base,guint purpose,guint hints) {
     if(sensitive!=self->sensitive) {
         self->sensitive=sensitive;
         self->shift_keys=0;self->shift_tap=FALSE;
-        shizc_session_reset(self->session);update(self);update_mode(self);
+        shizc_session_reset(self->session);update(self);
     }
 }
 static void property_activate(IBusEngine *base,const gchar *name,guint state) {
@@ -261,24 +275,28 @@ static void property_activate(IBusEngine *base,const gchar *name,guint state) {
 }
 static void page_up(IBusEngine *base) {
     ShizcIBus *self=(ShizcIBus*)base;
+    if(!accepting_input(self)) return;
     (void)shizc_session_page(self->session,-1);update(self);
 }
 static void page_down(IBusEngine *base) {
     ShizcIBus *self=(ShizcIBus*)base;
+    if(!accepting_input(self)) return;
     (void)shizc_session_page(self->session,1);update(self);
 }
 static void cursor_up(IBusEngine *base) {
     ShizcIBus *self=(ShizcIBus*)base;
+    if(!accepting_input(self)) return;
     (void)shizc_session_key(self->session,converter,SZ_KEY_UP,0,0);update(self);
 }
 static void cursor_down(IBusEngine *base) {
     ShizcIBus *self=(ShizcIBus*)base;
+    if(!accepting_input(self)) return;
     (void)shizc_session_key(self->session,converter,SZ_KEY_DOWN,0,0);update(self);
 }
 static void candidate_clicked(IBusEngine *base,guint index,guint button,guint state) {
     (void)state;
     ShizcIBus *self=(ShizcIBus*)base;
-    if(self->sensitive || button!=1 || index>=SHIZC_PAGE_SIZE) return;
+    if(!accepting_input(self) || button!=1 || index>=SHIZC_PAGE_SIZE) return;
     size_t absolute=(self->session->selected/SHIZC_PAGE_SIZE)*SHIZC_PAGE_SIZE+index;
     (void)shizc_session_select(self->session,absolute,1);update(self);
 }

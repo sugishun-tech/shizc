@@ -1,3 +1,13 @@
+shizc (0.1.4) unstable; urgency=medium
+
+  * Keep late keys out of unfocused contexts and fix modifier handling.
+  * Preserve visible text and spelling across navigation and reconversion.
+  * Reuse closed romaji chunks and reject over-limit edits atomically.
+  * Preserve personal candidate order and validate dictionary compiler input.
+  * Add package lifecycle, tag and release checks for Debian stable amd64.
+
+ -- shizc contributors <shizc@localhost>  Sat, 19 Dec 2026 00:00:00 +0000
+
 shizc (0.1.3) unstable; urgency=medium
 
   * Restrict user dictionary entries to the complete input reading.

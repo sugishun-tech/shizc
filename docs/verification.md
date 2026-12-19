@@ -1,171 +1,165 @@
-# shizc 0.1.3 修正・検証記録
+# Historical verification for shizc 0.1.3
 
-検証日: 2026-12-10。入力: 添付のshizc.zip（0.1.2）。対象: Debian 13 / amd64 / IBus。
+This is the report from 2026-12-10, translated from the original release.
+It compares the supplied `shizc.zip` (0.1.2) with 0.1.3 for Debian 13 amd64
+and IBus. See [0.1.4 measurements](measurements.md) for the current run.
 
-## 変更点
+## Changes verified in 0.1.3
 
-### dictionary.tsv は読み全体の完全一致だけに適用
+### User dictionary
 
-従来はユーザー登録を文中の各位置に挿入していた。0.1.3では入力全体を1回だけ検索し、登録の読みと一致する場合に限って候補を追加する。
+The previous converter inserted user entries at each position in a reading.
+Version 0.1.3 looked them up once for the entire reading. With
+`した<TAB>↓` registered, the following results applied.
 
-`した<TAB>↓` を登録した例:
-
-| 変換する読み | ユーザー登録の「↓」 |
+| Reading | User candidate `↓` |
 | --- | --- |
-| した | 候補に出る |
-| けした | 出ない |
-| あした | 出ない |
-| したい | 出ない |
-| したした | 出ない |
-| 前後に空白を付けた「した」 | 出ない |
+| `した` | Present |
+| `けした` | Absent |
+| `あした` | Absent |
+| `したい` | Absent |
+| `したした` | Absent |
+| `した` with surrounding spaces | Absent |
 
-同じ読みの複数登録は使える。完全一致に限定したのはユーザー辞書で、内蔵辞書による通常の文の変換は維持する。
-既存のユーザー辞書はそのまま使え、更新スクリプトやdebで書き換えない。
+Multiple entries for a single reading remained valid. The change preserved
+system dictionary segmentation, the user file format and existing user
+files. The package and updater did not rewrite them.
 
-### Mozc標準のローマ字入力規則と未確定状態
+### Romaji and pending input
 
-独自のnn先読みを廃止し、公式の正引きTSVから322規則・389ノードのトライを生成する。
-入力の順序、保留中の文字、確定済みのかなを区別する。セッション側も入力途中の表示とEnter/Space時の確定を分離した。
+The converter replaced custom `nn` lookahead with a 389-node trie generated
+from 322 upstream rules. It tracked input order, pending characters and
+resolved kana separately. The session distinguished preedit from explicit
+finalization with Enter or Space.
 
-| ローマ字 | 入力途中の表示 | Enter時の確定文字 |
+| Keys | Preedit | Enter |
 | --- | --- | --- |
-| n | n | ん |
-| nn | ん | ん |
-| nnn | んn | んん |
-| nnnn | んん | んん |
-| na / ni / nu / ne / no | な / に / ぬ / ね / の | 同じ |
-| nya / nyu / nyo | にゃ / にゅ / にょ | 同じ |
-| naninuneno | なにぬねの | 同じ |
-| nyanyunyo | にゃにゅにょ | 同じ |
-| nna | んあ | 同じ |
-| nnna | んな | 同じ |
-| nnya | んや | 同じ |
-| nnnya | んにゃ | 同じ |
-| n'na | んな | 同じ |
-| n'nya | んにゃ | 同じ |
+| `n` | n | ん |
+| `nn` | ん | ん |
+| `nnn` | んn | んん |
+| `nnnn` | んん | んん |
+| `na / ni / nu / ne / no` | な / に / ぬ / ね / の | Same |
+| `nya / nyu / nyo` | にゃ / にゅ / にょ | Same |
+| `naninuneno` | なにぬねの | Same |
+| `nyanyunyo` | にゃにゅにょ | Same |
+| `nna` | んあ | Same |
+| `nnna` | んな | Same |
+| `nnya` | んや | Same |
+| `nnnya` | んにゃ | Same |
+| `n'na` | んな | Same |
+| `n'nya` | んにゃ | Same |
 
-`nn`は2文字で「ん」を作り、次のキーへnを持ち越さない。従来のテストにあった`konnichiha → こんにちは`も修正した。
-この標準テーブルで「こんにちは」を入力する場合は`kon'nichiha`または`konnnichiha`になる。
+Both keys in `nn` were consumed. The previous test expecting
+`konnichiha` to produce `こんにちは` was corrected. The pinned table
+uses `kon'nichiha` or `konnnichiha` for that output.
 
-`ny`からBackspaceで`n`に戻した後の再入力、未確定nに対するカーソル移動、F6/変換解除、Shiftの英数モード境界も検証した。
-入力途中の英字はshizcの従来どおり半角表示を使う。Mozcの全角英字表示、候補生成・文節操作・予測などをすべて再現する変更ではない。
+Tests covered Backspace from `ny` to `n` followed by more input, cursor
+movement on pending `n`, F6, cancellation and temporary ASCII boundaries.
+Pending letters stayed half-width. The comparison covered the table and
+composition behavior. It excluded full Mozc display, candidate generation,
+phrase editing and prediction.
 
-フォーカスを失った場合は、MozcのIBus実装と同じPREEDIT_COMMIT方針で、表示中の文字列をIBus側が確定する。
-Enter/Spaceによる明示確定とフォーカス喪失は別の経路であり、shizc側から重ねて確定通知は送らない。
+The IBus `PREEDIT_COMMIT` policy left focus-loss handling to IBus. The
+engine did not send a second commit on focus loss. The displayed text at
+that point could differ from explicit finalization with Enter or Space.
 
-### Mozcの公式GitHubから内蔵辞書を更新
+### Dictionary maintenance
 
-ソースのルートで実行する。
+The new [manual updater](dictionary-update.md) used the Python standard
+library, with a single resolved revision for all 13 files, HTTPS
+verification, staged validation, backups and journal recovery. An actual
+download from `2b9916deb8204f121a91e6ddad7bf88f0567d706` reproduced all ten
+bundled dictionaries and the matrix byte for byte. The source manifest
+recorded the digests and sizes. The updater left the personal dictionary,
+romaji tables and C sources untouched.
 
-```sh
-python3 tools/update_mozc_dictionary.py
-make deb
-```
+### Performance changes
 
-生成したdebを再インストールし、ログアウト・再ログインする。
+- A generated trie replaced linear scans over romaji rules.
+- A first-kana index avoided scanning 289 reverse transliteration rules.
+- Pure ASCII width conversion skipped redundant UTF-8 normalization.
+- A direct kana index skipped broad prefix searches in the system lexicon.
+- A single remaining dictionary key allowed a bulk suffix comparison.
+- Best transition costs were cached by left POS, and repeated ASCII scans were removed.
+- glibc `explicit_bzero` replaced the volatile byte loop for complete session erasure.
 
-特定コミットやローカルソースも指定できる。
+Dictionary validation, length limits, memory clearing and runtime socket
+restrictions remained in place.
 
-```sh
-python3 tools/update_mozc_dictionary.py --revision 2b9916deb8204f121a91e6ddad7bf88f0567d706
-python3 tools/update_mozc_dictionary.py --source-dir /path/to/mozc
-```
+## Historical benchmark
 
-Python標準ライブラリだけで動く。既定のmasterを一度だけcommit IDに解決し、辞書10ファイル、接続行列、ライセンス2ファイルを同じcommitから取得する。
-HTTPS証明書検証、UTF-8、列数、品詞ID、コスト、接続行列の全セル、ファイルサイズ等を検証してから置換する。
-通常の取得失敗・途中例外では旧辞書を保持または復元し、強制終了後は次回実行時にjournalとbackupから復旧する。
-不正journalは通常の診断で停止し、backupを残す。更新途中の強制終了後は、ビルド前に更新スクリプトを再実行する。
+Both versions ran on the same host and dictionary using GCC 14.2, `-O3`,
+LTO and the same hardening flags. The comparison alternated five runs per
+version on a fixed CPU and took the median of the five values for each
+metric. The same 0.1.3 `tools/bench_input.c` was linked against both versions.
+Each conversion run used 12 phrases × 1,000 repetitions. The timings
+exclude rendering and IBus round trips.
 
-入力エンジンや通常のmakeから自動実行する処理はない。手動更新中だけ公式GitHubに接続する。
-ユーザーのdictionary.tsv、ローマ字表、Cコードはこの更新スクリプトの変更対象に含まない。更新中に同じソースを並行ビルドしない。
-
-今回、公式commit `2b9916deb8204f121a91e6ddad7bf88f0567d706` から13ファイルを実際に取得して検証した。
-辞書10ファイルと接続行列は元の同梱版とSHA-256がすべて一致した。今回の取得で語彙が増えたわけではない。
-commit・SHA-256・サイズは`data/upstream/manifest.json`に記録した。
-
-### 高速化
-
-- ローマ字規則の走査を、生成済みトライによる逐次処理に変更。
-- かな→英字変換を先頭かなで索引化し、289規則の全件走査を省略。
-- 純ASCIIの幅変換で、不要なUTF-8正規化・再解釈を省略。
-- 内蔵辞書のかな先頭文字を直接索引化し、共通バイトの二分探索を省略。
-- 辞書候補のキーが1件になった場合は残りをまとめて比較。
-- 左品詞ごとの最良接続コストを再利用し、ASCII連続範囲の再走査を除去。
-- セッションの消去をglibcのexplicit_bzeroに変更。消去範囲を減らさず、volatileによる1バイトずつの書き込みを置換。
-
-辞書の整合性検査、入力上限、メモリ消去、実行時の通信制限は維持した。
-
-## 速度測定
-
-同じホスト・同じ辞書・GCC 14.2の-O3/LTOと同じハードニング設定を使用。
-CPU affinityを固定して新旧を交互に各5回実行し、その中央値を載せる。
-入力処理は同じ最新版tools/bench_input.cを旧コードと新コードにリンクして比較した。
-辞書変換は12文×1000回を1回分とする。画面描画やIBusの往復時間は含まない。
-
-| 処理 | 0.1.2 | 0.1.3 | 旧時間÷新時間 |
+| Operation | 0.1.2 | 0.1.3 | Old/new time |
 | --- | ---: | ---: | ---: |
-| 通常入力・1キー | 1.410 µs | 0.792 µs | 1.78倍 |
-| nihongo 7キー＋Enter確定 | 42.746 µs | 2.311 µs | 18.50倍 |
-| かなの文章→英字 | 42.596 µs | 1.670 µs | 25.51倍 |
-| ASCII 512バイト→全角 | 4.564 µs | 1.025 µs | 4.45倍 |
-| セッション全消去 | 40.388 µs | 1.326 µs | 30.46倍 |
-| a を512文字→ひらがな | 4.047 µs | 4.003 µs | 1.01倍 |
-| 辞書変換・各回のp50 | 62.464 µs | 57.308 µs | 1.09倍 |
-| 辞書変換・各回の平均 | 66.974 µs | 63.401 µs | 1.06倍 |
+| Ordinary input, one key | 1.410 µs | 0.792 µs | 1.78× |
+| `nihongo`, seven keys and Enter | 42.746 µs | 2.311 µs | 18.50× |
+| Kana sentence to Latin | 42.596 µs | 1.670 µs | 25.51× |
+| 512 ASCII bytes to full width | 4.564 µs | 1.025 µs | 4.45× |
+| Complete session reset | 40.388 µs | 1.326 µs | 30.46× |
+| 512 `a` characters to hiragana | 4.047 µs | 4.003 µs | 1.01× |
+| Conversion p50 | 62.464 µs | 57.308 µs | 1.09× |
+| Conversion mean | 66.974 µs | 63.401 µs | 1.06× |
 
-一般的な入力1キーは約43.8%、辞書変換のp50は約8.3%、処理時間が減った。
+Ordinary key time fell by about 43.8% and median conversion time by about
+8.3%. Dictionary load, validation and indexing rose from 131.153 to
+140.695 ms. Conversion p95 moved from 107.442 to 107.132 µs and p99 rose
+from 158.669 to 176.195 µs. Scheduling on the shared host contributed
+variability. The [raw log](benchmark-results.txt) and
+[machine-readable results](benchmark-results.json) retain all five runs.
 
-一方、辞書の読み込み・検証・索引作成は131.153→140.695 ms、
-p95は107.442→107.132 µs、
-p99は158.669→176.195 µsだった。
-起動時間や遅い側の分布まで一律に短縮した結果ではない。共有ホストのスケジューリングによる変動もある。
-測定の全ログと数値は`docs/benchmark-results.txt`と`docs/benchmark-results.json`に収録した。
+## Historical tests
 
-## 検証結果
+The 0.1.3 report recorded successful `make check` and `make check-sanitize`
+runs with the following coverage.
 
-最終コードで`make check`、`make check-sanitize`が成功した。実施できなかった試験は下に区別する。
-
-| 対象 | 確認内容・結果 |
+| Area | Historical result |
 | --- | --- |
-| ローマ字表 | 322規則、独立したTSV文字列表モデルとの102,768件の比較に一致 |
-| 入力変換 | 不正UTF-8・出力容量を含む200,000件のランダム検証に成功 |
-| セッション | 25,000回の状態遷移、n/ny/nn・Shift/Caps・カーソル・候補の回帰試験に成功 |
-| 入力編集 | 37,449文字列で移動・削除・末尾no-opの意味とUTF-8境界を確認 |
-| 変換エンジン | 124,150 checks成功 |
-| 最適化前後の候補 | 8,198入力で全候補の文字・順序・costが一致。比較除外0件 |
-| ユーザー辞書 | 完全一致・複数候補・重複・文中非一致等を確認 |
-| かな→英字の索引化 | 旧版と20,578件の比較に一致 |
-| 純ASCII最適化 | 変更前後で34,738件の戻り値・出力バッファに一致。制御文字、長さ・容量境界、重なるバッファも確認 |
-| 辞書コンパイラ | 424 checks成功 |
-| CLI | 109 checks成功 |
-| 辞書更新 | 20テスト成功。実ネット取得も成功 |
-| IBusアドレス | 37ケース成功 |
-| IBus連携 | 実際のD-Busメソッド/シグナル、登録・CreateEngine・変換/確定・切断・タイムアウトをsocketpairで確認 |
-| IBus連続入力 | ストレス部分1,250回の確定を含む合計1,257回の確定と5,984回のpreeditを確認 |
-| サンドボックス | 11成功・1スキップ |
-| 静的解析 | GCC -fanalyzerでCの8翻訳単位に診断なし。最終ASCII修正も再確認 |
-| 生成データ | 正引き/逆引きの生成物が元TSVと一致 |
+| Romaji | 322 rules, 102,768 comparisons with the independent TSV string model matched |
+| Input transforms | 200,000 randomized cases including invalid UTF-8 and capacity limits passed |
+| Session | 25,000 transitions plus n/ny/nn, Shift/Caps Lock, cursor and candidate regressions passed |
+| Editing | 37,449 strings checked for navigation, deletion, end no-ops and UTF-8 boundaries |
+| Engine | 124,150 checks passed |
+| Candidate equivalence | All text, ordering and costs matched across 8,198 inputs with no exclusions |
+| User dictionary | Exact matches, multiple choices, duplicates and rejection of substring matches verified |
+| Kana-to-Latin index | 20,578 comparisons matched |
+| Pure ASCII shortcut | 34,738 comparisons matched on return value and buffer, including controls, boundaries and overlap |
+| Dictionary compiler | 424 checks passed |
+| CLI | 109 checks passed |
+| Dictionary updater | 20 tests passed and remote retrieval succeeded |
+| IBus address discovery | 37 cases passed |
+| IBus integration | D-Bus calls, signals, registration, CreateEngine, conversion, commit, disconnect and timeout over a socketpair |
+| Sustained IBus input | 1,257 total commits including 1,250 stress commits, and 5,984 preedits |
+| Sandbox | 11 passed, 1 skipped |
+| Static analysis | GCC `-fanalyzer` produced no diagnostics across eight C translation units or the final ASCII rerun |
+| Generated data | Forward and reverse tables matched their source TSV files |
 
-ASan/UBSan検証では既存の設定どおり`ASAN_OPTIONS=detect_leaks=0`を使用した。
-LeakSanitizerで全体のリークを確認したという意味ではない。IBusストレス前後のASan実割当量は475 KiBで同じだった。
-`docs/test-results.txt`に実行結果の要約を収録した。
+The sanitizer runs used `ASAN_OPTIONS=detect_leaks=0`. Live ASan
+allocations measured 475 KiB both before and after the IBus stress run.
+LeakSanitizer coverage was unavailable. See the [test log](test-results.txt)
+and [package extraction checks](package-verification.txt).
 
-## 確認範囲の制約
+## Limitations of that run
 
-この実行環境では新規AF_UNIX socket/bind/connectがOperation not permittedになる。
-そのため`make check-desktop`は実デーモンを起動する前の事前確認でスキップした。
-利用者のDebianデスクトップ、Firefox等の実アプリ、実Mozcプロセスとの逐次入力比較は未実施。
-Mozc互換部分は公式TSV・公式の入力処理とテスト・独立モデルに基づいて確認した。
+The host denied new AF_UNIX socket, bind and connect calls with
+`Operation not permitted` before shizc's filter. The optional desktop
+test skipped before daemon launch. The run used existing socketpairs for
+local IPC. The owner's Debian desktop, applications such as Firefox,
+side-by-side input against a running Mozc process and native arm64 builds
+were untested. The romaji comparison relied on upstream rules, source,
+tests and the independent model.
 
-今回生成するバイナリはamd64向け。arm64の実機ビルド・動作確認は行っていない。
-上記の検証範囲では不具合を検出しなかったが、あらゆるアプリと入力に対する無欠陥の証明ではない。
-
-## 参照した公式ソース
+## Upstream references used in that run
 
 - [Google Mozc](https://github.com/google/mozc)
-- [ローマ字→かな標準テーブル](https://github.com/google/mozc/blob/2b9916deb8204f121a91e6ddad7bf88f0567d706/src/data/preedit/romanji-hiragana.tsv)
-- [かな→ローマ字テーブル](https://github.com/google/mozc/blob/2b9916deb8204f121a91e6ddad7bf88f0567d706/src/data/preedit/hiragana-romanji.tsv)
-- [CharChunk入力処理](https://github.com/google/mozc/blob/2b9916deb8204f121a91e6ddad7bf88f0567d706/src/composer/char_chunk.cc)
-- [CharChunk公式テスト](https://github.com/google/mozc/blob/2b9916deb8204f121a91e6ddad7bf88f0567d706/src/composer/char_chunk_test.cc)
-- [Composition公式テスト](https://github.com/google/mozc/blob/2b9916deb8204f121a91e6ddad7bf88f0567d706/src/composer/composition_test.cc)
-- [辞書説明とライセンス](https://github.com/google/mozc/blob/2b9916deb8204f121a91e6ddad7bf88f0567d706/src/data/dictionary_oss/README.txt)
+- [Default romaji-to-kana table](https://github.com/google/mozc/blob/2b9916deb8204f121a91e6ddad7bf88f0567d706/src/data/preedit/romanji-hiragana.tsv)
+- [Kana-to-romaji table](https://github.com/google/mozc/blob/2b9916deb8204f121a91e6ddad7bf88f0567d706/src/data/preedit/hiragana-romanji.tsv)
+- [CharChunk input](https://github.com/google/mozc/blob/2b9916deb8204f121a91e6ddad7bf88f0567d706/src/composer/char_chunk.cc)
+- [CharChunk tests](https://github.com/google/mozc/blob/2b9916deb8204f121a91e6ddad7bf88f0567d706/src/composer/char_chunk_test.cc)
+- [Composition tests](https://github.com/google/mozc/blob/2b9916deb8204f121a91e6ddad7bf88f0567d706/src/composer/composition_test.cc)
+- [Dictionary notes and licenses](https://github.com/google/mozc/blob/2b9916deb8204f121a91e6ddad7bf88f0567d706/src/data/dictionary_oss/README.txt)

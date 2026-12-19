@@ -43,3 +43,38 @@ Reverse romanization table:
   SHA-256: a8dd8b63c40c9be4614f505de2fd7aa6590c1f0c522bbf43bda77677b89e4896
   Generated index: src/latin_table.inc (tools/generate_romaji.py --reverse)
   Kana keys normalize katakana to hiragana to match shizc_latin input normalization.
+
+Distribution and attribution
+----------------------------
+
+The shizc project source is https://github.com/sugishun-tech/shizc.
+For each published package, the matching numeric tag contains the C source,
+compiler, table generator, input TSVs, dictionary source text, matrix and original
+notices needed to reproduce the package. Normal builds need no remote data.
+The package uses Debian's shared glibc, GLib/GIO and IBus libraries. It
+does not bundle those libraries, a Mozc program or any fonts.
+
+The project's own code and artwork carry the shizc contributors' BSD
+three-clause license. The color and symbolic SVGs use original paths.
+The source PNG is a rendering of the color SVG (see assets/design.txt).
+The compiled dictionary and generated transliteration tables retain the
+upstream attributions of their inputs. Upstream dictionary sources include
+IPAdic, ICOT material and Okinawa Dictionary contributions.
+
+Retain LICENSE, NOTICE, LICENSE.mozc and the data/upstream/ notices with
+source distributions. Preserve the copyright notices, conditions and
+disclaimers, including the NAIST paragraphs and ICOT NO WARRANTY section,
+in the materials accompanying binaries. Do not imply upstream endorsement.
+The .deb installs those notices, the upstream manifest and the Debian
+copyright file under /usr/share/doc/shizc/ and its upstream/ subdirectory.
+Review changes to upstream terms before shipping a dictionary update.
+
+English companion to the Japanese Okinawa Dictionary passage in
+LICENSE.mozc and data/upstream/README.dictionary.txt (informal translation,
+with the original notice retained in full):
+
+  These data are in the public domain. There are no restrictions on use,
+  modification or distribution. They may be incorporated into commercial
+  products. Several dictionaries already use the Okinawa Dictionary.
+  Dictionaries donated to the Okinawa Dictionary are also treated as
+  being in the public domain.

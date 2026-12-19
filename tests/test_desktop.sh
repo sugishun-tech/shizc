@@ -79,7 +79,11 @@ trap 'exit 1' HUP INT TERM
 mkdir -m 700 "$test_root/home" "$test_root/config" "$test_root/data" \
     "$test_root/cache" "$test_root/runtime" "$test_root/component"
 "$client" --preflight "$test_root/runtime/preflight.sock"
-"$client" --write-component "$engine" "$dictionary" "$test_root/component/shizc.xml"
+if [ -n "${SHIZC_TEST_COMPONENT:-}" ]; then
+    cp "$SHIZC_TEST_COMPONENT" "$test_root/component/shizc.xml"
+else
+    "$client" --write-component "$engine" "$dictionary" "$test_root/component/shizc.xml"
+fi
 
 # These environment variables and daemon flags are supported by IBus itself.
 # IBUS_COMPONENT_PATH replaces the default component directories. The daemon

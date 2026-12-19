@@ -49,9 +49,43 @@ static void enumerate(char *word,unsigned at,unsigned max) {
     if(at==max)return;
     for(unsigned i=0;alphabet[i];++i){word[at]=alphabet[i];enumerate(word,at+1,max);}
 }
+/* Compare each cached append with a complete render in a separate session.
+ * Include mid-line edits, literal runs, pending chunks and rejected appends. */
+static void compare_appends(void) {
+    static const char keys[]="aaeeiioouukkssyyttnnnnwww'.,-z[]ABCaZX012";
+    static const enum shizc_key edits[]={SZ_KEY_BACKSPACE,SZ_KEY_DELETE,
+        SZ_KEY_LEFT,SZ_KEY_RIGHT,SZ_KEY_HOME,SZ_KEY_END,SZ_KEY_SHIFT};
+    shizc_session *full=calloc(1,sizeof(*full));assert(full);
+    uint32_t rng=0x39d40b7au;
+    for(unsigned i=0;i<32768;++i) {
+        if(i%1024==0) {shizc_session_reset(s);shizc_session_reset(full);}
+        rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;
+        enum shizc_key key=SZ_KEY_TEXT;
+        if((rng&15)==0) key=edits[(rng>>4)%(sizeof(edits)/sizeof(*edits))];
+        uint32_t cp=(unsigned char)keys[(rng>>8)%(sizeof(keys)-1)];
+        if((rng&63)==1) cp=0x30ab;
+        if((rng&63)==2) cp=0x1f600;
+        unsigned mods=(rng&1024)?SZ_MOD_CAPS:0;
+        full->stable_input=full->stable_output=full->stable_chars=0;
+        int a=shizc_session_key(s,NULL,key,cp,mods);
+        int b=shizc_session_key(full,NULL,key,cp,mods);
+        assert(a==b && !strcmp(s->preedit,full->preedit));
+        assert(s->preedit_cursor==full->preedit_cursor && s->cursor==full->cursor);
+        assert(s->length==full->length && !strcmp(s->raw,full->raw));
+        assert(!memcmp(s->literal,full->literal,s->length));
+        assert(s->temporary_ascii==full->temporary_ascii);
+        assert(!strcmp(s->error,full->error) && !s->commit[0] && !full->commit[0]);
+    }
+    shizc_session_reset(full);free(full);
+}
 int main(void) {
     s=calloc(1,sizeof(*s));assert(s);
+    /* The pinned www rule emits a fixed w and carries two pending w's.
+     * Moving through those fixed letters must never parse them twice. */
+    check("wwwwa");check("wwwwn");check("wwwwwk");check("wwwww");
     char word[8];enumerate(word,0,5);
+    compare_appends();
+    puts("session editing: 32768 cached and full-render events matched");
     printf("session editing: %u strings, navigation/backspace/end no-op invariants passed\n",tested);
     shizc_session_reset(s);free(s);
     return 0;

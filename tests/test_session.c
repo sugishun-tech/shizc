@@ -18,16 +18,19 @@ static void invariant(void) {
     assert(session->temporary_ascii<=1 && session->shifted_sequence_count<=2);
     assert(session->literal[session->length]==0);
     for(size_t i=0;i<session->length;++i) {
-        assert(session->literal[i]<=1);
+        assert(session->literal[i]<=2);
         if(session->literal[i]) assert((unsigned char)session->raw[i]<0x80);
     }
     size_t count=0;
     for(const unsigned char *p=(const unsigned char*)session->preedit;*p;++p)
         count+=(*p&0xc0u)!=0x80u;
     assert(session->preedit_cursor<=count);
+    if(session->mode==SZ_EDIT) assert(strlen(session->preedit)<SHIZC_MAX_INPUT);
     if(session->mode==SZ_CONVERTED) {
         assert(session->candidates.count>0 && session->candidates.count<=SHIZC_MAX_CANDIDATES);
         assert(session->selected<session->candidates.count);
+    } else {
+        assert(!session->candidates.count && !session->selected);
     }
 }
 static int key(enum shizc_key keycode,uint32_t cp,unsigned mods) {
@@ -43,6 +46,11 @@ static void preedit(const char *expected) {
     }
 }
 static void clear(void) {shizc_session_reset(session);invariant();}
+static void drained(void) {
+    shizc_session_drain(session);
+    const unsigned char *bytes=(const unsigned char *)session;
+    for(size_t i=0;i<sizeof(*session);++i) assert(!bytes[i]);
+}
 static uint32_t rng=0x79292fe2u;
 static uint32_t rand32(void) {rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;return rng;}
 int main(int argc,char **argv) {
@@ -54,7 +62,7 @@ int main(int argc,char **argv) {
     assert(key(SZ_KEY_SPACE,0,0)==0);
     assert(key(SZ_KEY_BACKSPACE,0,0)==0);
     type("ka");preedit("か");
-    assert(key(SZ_KEY_BACKSPACE,0,0)==1);preedit("");
+    assert(key(SZ_KEY_BACKSPACE,0,0)==1);preedit("");drained();
     type("k");preedit("k");key(SZ_KEY_BACKSPACE,0,0);preedit("");
     type("kyou");preedit("きょう");
     key(SZ_KEY_LEFT,0,0);assert(session->preedit_cursor==2);
@@ -63,7 +71,7 @@ int main(int argc,char **argv) {
     key(SZ_KEY_HOME,0,0);key(SZ_KEY_DELETE,0,0);preedit("あう");
     key(SZ_KEY_END,0,0);key(SZ_KEY_ENTER,0,0);
     assert(!strcmp(session->commit,"あう") && !session->length);
-    shizc_session_drain(session);assert(!session->commit[0]);
+    drained();
     type("kan");preedit("かn");key(SZ_KEY_ENTER,0,0);assert(!strcmp(session->commit,"かん"));
     /* Pending n remains editable; nn closes the chunk and consumes both keys.
      * These cases distinguish Mozc's default table from overlapping nn rules. */
@@ -142,6 +150,67 @@ int main(int argc,char **argv) {
     key(SZ_KEY_ENTER,0,0);assert(!strcmp(session->commit,"かAeC"));
     clear();key(SZ_KEY_TEXT,0xff21,0);key(SZ_KEY_TEXT,0xff22,0);
     key(SZ_KEY_F10,0,0);preedit("AB");
+    /* Cursor motion must preserve the input spelling for F9/F10, even when
+     * the reverse table would choose a different romanization. */
+    clear();type("shi");preedit("し");
+    assert(key(SZ_KEY_LEFT,0,0)==1 && !session->preedit_cursor);
+    assert(key(SZ_KEY_RIGHT,0,0)==1 && session->preedit_cursor==1);
+    assert(key(SZ_KEY_F10,0,0)==1);preedit("shi");
+    assert(key(SZ_KEY_F9,0,0)==1);preedit("ｓｈｉ");
+    assert(key(SZ_KEY_ESCAPE,0,0)==1);preedit("し");
+    assert(key(SZ_KEY_HOME,0,0)==1 && !session->preedit_cursor);
+    assert(key(SZ_KEY_DELETE,0,0)==1);preedit("");
+    type("ka");assert(key(SZ_KEY_F10,0,0)==1);preedit("ka");
+    clear();type("shi");assert(key(SZ_KEY_HOME,0,0)==1);
+    type("ka");preedit("かし");assert(key(SZ_KEY_F10,0,0)==1);preedit("kasi");
+    assert(key(SZ_KEY_TEXT,'n',0)==1 && !strcmp(session->commit,"kasi"));preedit("n");
+    type("a");preedit("な");assert(key(SZ_KEY_F10,0,0)==1);preedit("na");
+    assert(key(SZ_KEY_ENTER,0,0)==1 && !strcmp(session->commit,"na"));drained();
+    clear();type("Aka");preedit("Aka");
+    assert(key(SZ_KEY_LEFT,0,0)==1);
+    assert(key(SZ_KEY_F6,0,0)==1);preedit("あか");
+    assert(key(SZ_KEY_F7,0,0)==1);preedit("アカ");
+    assert(key(SZ_KEY_F8,0,0)==1);preedit("ｱｶ");
+    assert(key(SZ_KEY_ESCAPE,0,0)==1);preedit("Aka");
+    assert(key(SZ_KEY_ENTER,0,0)==1 && !strcmp(session->commit,"Aka"));drained();
+    clear();type("wwwwaka");preedit("wwっわか");
+    assert(key(SZ_KEY_HOME,0,0)==1 && key(SZ_KEY_END,0,0)==1);
+    assert(key(SZ_KEY_F6,0,0)==1);preedit("wwっわか");
+    assert(key(SZ_KEY_F7,0,0)==1);preedit("wwッワカ");
+    assert(key(SZ_KEY_F8,0,0)==1);preedit("wwｯﾜｶ");
+    assert(key(SZ_KEY_F10,0,0)==1);preedit("wwwwaka");
+    assert(key(SZ_KEY_ESCAPE,0,0)==1);preedit("wwっわか");
+    assert(key(SZ_KEY_BACKSPACE,0,0)==1);preedit("wwっわ");
+    assert(key(SZ_KEY_F6,0,0)==1);preedit("wwっわ");
+    assert(key(SZ_KEY_F7,0,0)==1);preedit("wwッワ");
+    assert(key(SZ_KEY_F8,0,0)==1);preedit("wwｯﾜ");
+    assert(key(SZ_KEY_ESCAPE,0,0)==1);preedit("wwっわ");
+    assert(key(SZ_KEY_ENTER,0,0)==1 && !strcmp(session->commit,"wwっわ"));
+    /* Width previews must not lose temporary ASCII spans on Space. */
+    for(enum shizc_key width=SZ_KEY_F9;width<=SZ_KEY_F10;++width) {
+        clear();type("Google");
+        assert(key(width,0,0)==1);
+        assert(key(SZ_KEY_SPACE,0,0)==1);
+        int literal=0;
+        for(size_t i=0;i<session->candidates.count;++i)
+            literal|=!strcmp(session->candidates.items[i].text,"Google");
+        assert(literal);
+    }
+    /* Stale candidates must not survive any exit from conversion. */
+    const enum shizc_key cancel[]={SZ_KEY_ESCAPE,SZ_KEY_BACKSPACE,SZ_KEY_DELETE,
+        SZ_KEY_F6,SZ_KEY_F7,SZ_KEY_F8,SZ_KEY_F9,SZ_KEY_F10,
+        SZ_KEY_HOME,SZ_KEY_END,SZ_KEY_LEFT,SZ_KEY_RIGHT};
+    for(size_t i=0;i<sizeof(cancel)/sizeof(cancel[0]);++i) {
+        clear();type("nihon");
+        assert(key(SZ_KEY_SPACE,0,0)==1 && key(SZ_KEY_DOWN,0,0)==1);
+        assert(session->selected==1);
+        assert(key(cancel[i],0,0)==1 && !session->commit[0]);
+        for(size_t n=strlen(session->preedit);n<sizeof(session->preedit);++n)
+            assert(!session->preedit[n]);
+        const unsigned char *data=(const unsigned char *)&session->candidates;
+        for(size_t n=0;n<sizeof(session->candidates);++n) assert(!data[n]);
+        assert(shizc_session_select(session,0,1)==0 && !session->commit[0]);
+    }
     clear();type("nihon");
     assert(key(SZ_KEY_SPACE,0,0)==1 && session->mode==SZ_CONVERTED);
     assert(session->candidates.count>1);
@@ -157,6 +226,14 @@ int main(int argc,char **argv) {
     assert(session->length==raw_length);preedit("か");
     assert(key(SZ_KEY_TEXT,'a',SZ_MOD_ALT)==0);preedit("か");
     assert(key(SZ_KEY_TEXT,'a',SZ_MOD_SUPER)==0);preedit("か");
+    /* Edit the last visible kana, then reconvert and commit the new reading. */
+    clear();type("nihonka");preedit("にほんか");
+    assert(key(SZ_KEY_SPACE,0,0)==1 && key(SZ_KEY_ESCAPE,0,0)==1);
+    assert(key(SZ_KEY_BACKSPACE,0,0)==1);preedit("にほん");
+    type("go");preedit("にほんご");
+    assert(key(SZ_KEY_SPACE,0,0)==1);preedit("日本語");
+    assert(key(SZ_KEY_ENTER,0,0)==1 && !strcmp(session->commit,"日本語"));
+    drained();
     clear();type("nihon");
     assert(shizc_session_key(session,NULL,SZ_KEY_SPACE,0,0)==-1);
     preedit("にほn");assert(session->length>0 && session->mode==SZ_EDIT);
@@ -167,6 +244,9 @@ int main(int argc,char **argv) {
     assert(shizc_session_select(session,12,0)==0);
     assert(shizc_session_select(session,1,0)==1);preedit("candidate-2");
     assert(key(SZ_KEY_PAGE_DOWN,0,0)==1 && session->selected==10);preedit("candidate-11");
+    assert(key(SZ_KEY_PAGE_UP,0,0)==1 && session->selected==1);preedit("candidate-2");
+    assert(key(SZ_KEY_PAGE_UP,0,0)==1 && session->selected==10);preedit("candidate-11");
+    assert(key(SZ_KEY_TEXT,'9',0)==1 && session->selected==10 && !session->commit[0]);
     assert(key(SZ_KEY_TEXT,'3',0)==1 && !strcmp(session->commit,"candidate-12"));
     assert(!session->length && session->mode==SZ_EDIT);
     clear();type("n");
@@ -186,6 +266,20 @@ int main(int argc,char **argv) {
     preedit("にほんご");assert(key(SZ_KEY_SPACE,0,0)==1);
     preedit("日本語");key(SZ_KEY_ENTER,0,0);
     assert(!strcmp(session->commit,"日本語"));
+    /* Deleting y would close an unfinished ny before the kana, expanding
+     * n to ん and producing 1024 bytes. Reject just that edit, then recover. */
+    clear();type("ny");
+    for(size_t i=0;i<340;++i) type("ka");
+    type("1");assert(strlen(session->preedit)==1023);
+    assert(key(SZ_KEY_HOME,0,0)==1 && key(SZ_KEY_RIGHT,0,0)==1);
+    assert(key(SZ_KEY_DELETE,0,0)==-1 && session->error[0]);
+    assert(!strncmp(session->preedit,"nyか",5) && session->preedit_cursor==1);
+    assert(key(SZ_KEY_BACKSPACE,0,0)==1 && !session->error[0]);
+    assert(!strncmp(session->preedit,"yか",4) && !session->preedit_cursor);
+    assert(key(SZ_KEY_DELETE,0,0)==1 && strlen(session->preedit)==1021);
+    assert(key(SZ_KEY_END,0,0)==1 && session->preedit_cursor==341);
+    assert(key(SZ_KEY_ENTER,0,0)==1 && strlen(session->commit)==1021);
+    drained();
     clear();unsigned accepted=0;
     while(key(SZ_KEY_TEXT,'a',0)==1) ++accepted;
     assert(accepted==341 && strlen(session->preedit)==1023);

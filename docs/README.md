@@ -1,0 +1,42 @@
+# shizc documentation
+
+- [Quick start](../README.md) covers installation and activation.
+- [Usage and troubleshooting](usage.md) covers keys, romaji, the user dictionary, CLI and IBus startup.
+- [Architecture](architecture.md) explains composition, conversion, memory and limits.
+- [Dictionary format](data-format.md) describes the source records, binary layout and search.
+- [Sandbox](security.md) follows IBus discovery, connection and the limits of local isolation.
+- [Dictionary maintenance](dictionary-update.md) covers optional updates and recovery.
+- [Provenance](source-provenance.txt) identifies source revisions, assets and distribution notices.
+- [Debian releases](release.md) covers builds, package checks, installation, upgrades and tags.
+- [Change history](../CHANGELOG.md) records the changes in each release.
+
+## Development and tests
+
+From the source root on Debian stable amd64, install the build dependencies
+once. The normal build uses the bundled data and generated tables offline.
+
+```sh
+sudo apt install build-essential pkg-config libibus-1.0-dev python3 ibus dbus-daemon
+make -j"$(nproc)"
+make check
+make check-sanitize
+make check-desktop
+make benchmark
+```
+
+`make core` builds only the CLI, dictionary compiler and dictionary.
+`make check-core` runs C tests without IBus. `make check-scripts` checks
+the generated tables and maintenance scripts. `make check-integration`
+runs GIO, startup and IBus protocol tests. `make check` combines these three
+suites. `make check-sanitize` repeats them under ASan and UBSan with leak
+detection disabled.
+
+`make check-desktop` uses a private daemon and temporary configuration.
+Read its output for `SKIP` if the environment lacks a prerequisite. A skipped
+run leaves real-daemon input unverified. Application and physical keyboard
+tests are separate from the IBus protocol checks.
+
+## Measurements and evidence
+
+- [0.1.4 verification and measurements](measurements.md)
+- [0.1.3 verification and historical benchmarks](verification.md)

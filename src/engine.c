@@ -18,6 +18,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#define MAX_WORD_COST 100000
 #define MAX_NODES 131072u
 #define MAX_STATES 131072u
 #define MAX_EXPANSIONS 8192u
@@ -40,9 +41,16 @@ typedef struct {
     uint16_t start, end, lid, rid, value_len;
 } Node;
 typedef struct {
-    int64_t suffix_cost, estimate;
     uint32_t node, next;
 } SearchState;
+/* Store (signed cost, insertion index) in heap order. Comparing priorities
+   no longer needs random reads into the path array. Every estimate is the
+   cost of a complete path: at most 1023 words (one per byte) plus EOS, with
+   signed 16-bit transitions. The raw fallback cost INF never enters A*. */
+_Static_assert((int64_t)SHIZC_MAX_INPUT * (MAX_WORD_COST + 32768) <= INT32_MAX,
+               "path costs must fit the high half of a priority");
+typedef int64_t Priority;
+#define PRIORITY_SCALE (INT64_C(1) << 32)
 struct shizc_engine {
     unsigned char *map;
     size_t map_size;
@@ -66,7 +74,7 @@ struct shizc_engine {
     struct timespec deadline;
     int budget_expired;
     SearchState *states;
-    uint32_t *heap;
+    Priority *heap;
     size_t states_cap, state_count, heap_cap, heap_count;
 };
 
@@ -137,7 +145,7 @@ static int validate(shizc_engine *e, char *error, size_t cap) {
         if (len >= SHIZC_MAX_OUTPUT || shz_u16(w + 14) ||
             !valid_string(e, shz_u32(w), len, strsize) ||
             shz_u16(w + 8) >= e->pos || shz_u16(w + 10) >= e->pos ||
-            cost < -100000 || cost > 100000) goto invalid;
+            cost < -MAX_WORD_COST || cost > MAX_WORD_COST) goto invalid;
     }
     return 0;
 invalid:
@@ -392,11 +400,25 @@ static int user_nodes(shizc_engine *e, const char *text, size_t length) {
         if (strcmp(e->user[middle].key, text) < 0) lo = middle + 1;
         else hi = middle;
     }
+    uint32_t begin = (uint32_t)e->node_count;
+    uint32_t tail = e->ends[length];
     for (size_t i = lo; i < e->nuser && e->user[i].keylen == length &&
                       !memcmp(e->user[i].key, text, length); ++i) {
+        /* Deduplicated entries have identical POS and score. Later ones
+           cannot displace earlier ones from the slots before the raw reading. */
+        if (i - lo == SHIZC_MAX_CANDIDATES - 1) break;
         UserWord *u = &e->user[i];
         if (add_node(e, 0, length, u->value, u->valuelen,
                      e->unknown_pos, e->unknown_pos, -2000)) return -1;
+    }
+    /* Viterbi breaks ties by node ID, but backward A* uses insertion order.
+       add_node prepends to the end list. Restore just the registration block
+       to file order without disturbing the ordering of system candidates. */
+    if (e->node_count > begin + 1) {
+        e->ends[length] = begin;
+        for (uint32_t i = begin; i + 1 < e->node_count; ++i)
+            e->nodes[i].next_end = i + 1;
+        e->nodes[e->node_count - 1].next_end = tail;
     }
     return 0;
 }
@@ -462,10 +484,6 @@ static int first_candidate(shizc_engine *e, size_t length, shizc_result *result)
     }
     output[at] = 0; add_candidate(result, output, cost); return 0;
 }
-static int less(const shizc_engine *e, uint32_t a, uint32_t b) {
-    return e->states[a].estimate < e->states[b].estimate ||
-           (e->states[a].estimate == e->states[b].estimate && a < b);
-}
 static int push_state(shizc_engine *e, uint32_t node, uint32_t next, int64_t g) {
     if (!(e->state_count & 255u) && budget_exhausted(e)) return -1;
     if (e->state_count == MAX_STATES) return -1;
@@ -478,24 +496,28 @@ static int push_state(shizc_engine *e, uint32_t node, uint32_t next, int64_t g) 
     if (e->heap_count == e->heap_cap) {
         size_t cap = e->heap_cap ? e->heap_cap * 2 : 1024;
         if (cap > MAX_STATES) cap = MAX_STATES;
-        uint32_t *h = realloc(e->heap, cap * sizeof *h); if (!h) return -1;
+        Priority *h = realloc(e->heap, cap * sizeof *h); if (!h) return -1;
         e->heap = h; e->heap_cap = cap;
     }
     uint32_t at = (uint32_t)e->state_count++;
-    e->states[at] = (SearchState){g, g + e->nodes[node].best, node, next};
+    e->states[at] = (SearchState){node, next};
+    Priority rank = (g + e->nodes[node].best) * PRIORITY_SCALE + at;
     size_t i = e->heap_count++;
-    while (i) { size_t parent = (i - 1) / 2; if (!less(e, at, e->heap[parent])) break;
-        e->heap[i] = e->heap[parent]; i = parent; }
-    e->heap[i] = at; return 0;
+    while (i) {
+        size_t parent = (i - 1) / 2;
+        if (rank >= e->heap[parent]) break;
+        e->heap[i] = e->heap[parent]; i = parent;
+    }
+    e->heap[i] = rank; return 0;
 }
-static uint32_t pop_state(shizc_engine *e) {
-    uint32_t top = e->heap[0], tail = e->heap[--e->heap_count];
+static Priority pop_state(shizc_engine *e) {
+    Priority top = e->heap[0], tail = e->heap[--e->heap_count];
     if (!e->heap_count) return top;
     size_t i = 0;
     while (i * 2 + 1 < e->heap_count) {
         size_t child = i * 2 + 1;
-        if (child + 1 < e->heap_count && less(e, e->heap[child + 1], e->heap[child])) ++child;
-        if (!less(e, e->heap[child], tail)) break;
+        if (child + 1 < e->heap_count && e->heap[child + 1] < e->heap[child]) ++child;
+        if (e->heap[child] >= tail) break;
         e->heap[i] = e->heap[child]; i = child;
     }
     e->heap[i] = tail; return top;
@@ -506,7 +528,11 @@ static void alternatives(shizc_engine *e, size_t length, shizc_result *result) {
         if (push_state(e, p, NONE, connection(e, e->nodes[p].rid, 0))) return;
     for (size_t expansions = 0; e->heap_count && expansions < MAX_EXPANSIONS &&
                                result->count < SHIZC_MAX_CANDIDATES - 1; ++expansions) {
-        uint32_t at = pop_state(e); SearchState s = e->states[at]; Node *n = &e->nodes[s.node];
+        Priority top = pop_state(e);
+        /* Subtract the low half first for exact division even on negatives. */
+        uint32_t index = (uint32_t)top;
+        int64_t estimate = (top - index) / PRIORITY_SCALE;
+        SearchState s = e->states[index]; Node *n = &e->nodes[s.node];
         if (s.node == 0) {
             char output[SHIZC_MAX_OUTPUT]; size_t bytes = 0;
             uint32_t p = s.next;
@@ -515,12 +541,15 @@ static void alternatives(shizc_engine *e, size_t length, shizc_result *result) {
                 if (part->value_len >= SHIZC_MAX_OUTPUT - bytes) break;
                 memcpy(output + bytes, part->value, part->value_len); bytes += part->value_len;
             }
-            if (p == NONE) { output[bytes] = 0; add_candidate(result, output, s.suffix_cost); }
+            if (p == NONE) { output[bytes] = 0; add_candidate(result, output, estimate); }
             continue;
         }
+        /* estimate includes the best prefix through n. Recover the suffix
+           at this boundary once for all possible predecessors. */
+        int64_t suffix = estimate - n->best + n->word_cost;
         for (uint32_t p = e->ends[n->start]; p != NONE; p = e->nodes[p].next_end) {
-            int64_t g = s.suffix_cost + n->word_cost + connection(e, e->nodes[p].rid, n->lid);
-            if (push_state(e, p, at, g)) return;
+            int64_t g = suffix + connection(e, e->nodes[p].rid, n->lid);
+            if (push_state(e, p, index, g)) return;
         }
     }
 }

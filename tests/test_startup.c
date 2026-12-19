@@ -173,9 +173,22 @@ static void run_case(const char *path,int which) {
         gchar *engine_path=NULL;g_variant_get(v,"(o)",&engine_path);g_variant_unref(v);
         CHECK(engine_path && g_variant_is_object_path(engine_path));
         v=remote_method(engine_path,"org.freedesktop.IBus.Engine","FocusIn",NULL);g_variant_unref(v);
-        for(const char *p="nihongo";*p;++p) CHECK(process_key(engine_path,(guint)*p));
+        /* Keep two live engines on the same factory and dictionary. Pending
+         * input and the selected conversion belong to their own context. */
+        v=remote_method("/org/freedesktop/IBus/Factory","org.freedesktop.IBus.Factory",
+            "CreateEngine",g_variant_new("(s)","shizc"));
+        gchar *other=NULL;g_variant_get(v,"(o)",&other);g_variant_unref(v);
+        CHECK(other && strcmp(engine_path,other));
+        v=remote_method(other,"org.freedesktop.IBus.Engine","FocusIn",NULL);g_variant_unref(v);
+        CHECK(process_key(engine_path,'n'));
+        CHECK(process_key(other,'k'));
+        for(const char *p="ihongo";*p;++p) CHECK(process_key(engine_path,(guint)*p));
         CHECK(process_key(engine_path,IBUS_KEY_space));CHECK(process_key(engine_path,IBUS_KEY_Return));
         CHECK(commits==1 && !strcmp(last_commit,"日本語"));
+        CHECK(process_key(other,'a'));CHECK(process_key(other,IBUS_KEY_Return));
+        CHECK(commits==2 && !strcmp(last_commit,"か"));
+        v=remote_method(other,"org.freedesktop.IBus.Service","Destroy",NULL);g_variant_unref(v);
+        g_free(other);
         v=remote_method(engine_path,"org.freedesktop.IBus.Service","Destroy",NULL);g_variant_unref(v);
         g_free(engine_path);g_dbus_connection_signal_unsubscribe(g_atomic_pointer_get(&server),signal_id);
         closed_received=FALSE;timeout_fired=FALSE;
@@ -201,6 +214,6 @@ int main(int argc,char **argv) {
         if(!WIFEXITED(status) || WEXITSTATUS(status))fprintf(stderr,"startup scenario %d failed, status=%d\n",i,status);
         CHECK(WIFEXITED(status) && !WEXITSTATUS(status));
     }
-    puts("IBus startup: Hello, production RequestName/RegisterComponent, CreateEngine, conversion/commit, remote closure, duplicate-name, registration-error and 5-second stalled-auth timeout cases passed");
+    puts("IBus startup: Hello, production RequestName/RegisterComponent, two concurrent engines, conversion/commit, remote closure, duplicate-name, registration-error and 5-second stalled-auth timeout cases passed");
     return 0;
 }

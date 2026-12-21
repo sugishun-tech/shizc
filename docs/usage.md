@@ -30,9 +30,11 @@ candidate is highlighted commits that candidate and starts a new composition.
 A single shifted initial keeps later lowercase letters literal, as in
 `Google`. After two or more consecutive shifted letters the next unshifted
 letter resumes romaji, as in `ABCka` → `ABCか`. A Shift tap works with
-either Shift key individually. Overlapping the two Shift keys cancels the
+either Shift key individually, including when you release the previous
+letter during the tap. Overlapping the two Shift keys cancels the
 tap. Releasing the Shift used for a letter leaves the word intact.
 Shortcuts with Ctrl, Alt or Super pass through to the application.
+Keypad Tab and ISO Enter work like Tab and Enter.
 
 A trailing `n` stays editable. Enter finalizes it as `ん`, and Space uses
 `ん` for conversion. The two keys in `nn` produce one `ん` and are both

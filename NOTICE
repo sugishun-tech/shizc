@@ -1,4 +1,4 @@
-shizc 0.1.5
+shizc 0.1.6
 
 This is an independent C implementation using data from the user-supplied
 Mozc source archive and the official https://github.com/google/mozc project.

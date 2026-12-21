@@ -113,7 +113,7 @@ static void update(ShizcIBus *self) {
             ibus_lookup_table_set_cursor_pos(self->lookup_table,(guint)s->selected);
             ibus_engine_update_lookup_table(base,self->lookup_table,TRUE);
         }
-    } else if(force || self->lookup_table) {
+    } else if(!self->ui_valid || self->lookup_table) {
         ibus_engine_hide_lookup_table(base);g_clear_object(&self->lookup_table);
     }
     if(s->error[0]) {
@@ -124,7 +124,7 @@ static void update(ShizcIBus *self) {
             g_object_ref_sink(self->auxiliary_text);
         }
         if(force || changed) ibus_engine_update_auxiliary_text(base,self->auxiliary_text,TRUE);
-    } else if(force || self->auxiliary_text) {
+    } else if(!self->ui_valid || self->auxiliary_text) {
         ibus_engine_hide_auxiliary_text(base);g_clear_object(&self->auxiliary_text);
     }
     self->ui_valid=TRUE;
@@ -145,7 +145,7 @@ static void toggle(ShizcIBus *self) {
 static enum shizc_key key_for(guint keyval) {
     switch(keyval) {
         case IBUS_KEY_space: case IBUS_KEY_KP_Space: case IBUS_KEY_Henkan: return SZ_KEY_SPACE;
-        case IBUS_KEY_Return: case IBUS_KEY_KP_Enter: return SZ_KEY_ENTER;
+        case IBUS_KEY_Return: case IBUS_KEY_KP_Enter: case IBUS_KEY_ISO_Enter: return SZ_KEY_ENTER;
         case IBUS_KEY_Escape: return SZ_KEY_ESCAPE;
         case IBUS_KEY_BackSpace: return SZ_KEY_BACKSPACE;
         case IBUS_KEY_Delete: case IBUS_KEY_KP_Delete: return SZ_KEY_DELETE;
@@ -157,7 +157,7 @@ static enum shizc_key key_for(guint keyval) {
         case IBUS_KEY_Down: case IBUS_KEY_KP_Down: return SZ_KEY_DOWN;
         case IBUS_KEY_Page_Up: case IBUS_KEY_KP_Page_Up: return SZ_KEY_PAGE_UP;
         case IBUS_KEY_Page_Down: case IBUS_KEY_KP_Page_Down: return SZ_KEY_PAGE_DOWN;
-        case IBUS_KEY_Tab: case IBUS_KEY_ISO_Left_Tab: return SZ_KEY_TAB;
+        case IBUS_KEY_Tab: case IBUS_KEY_KP_Tab: case IBUS_KEY_ISO_Left_Tab: return SZ_KEY_TAB;
         case IBUS_KEY_F6: return SZ_KEY_F6;
         case IBUS_KEY_F7: return SZ_KEY_F7;
         case IBUS_KEY_F8: return SZ_KEY_F8;
@@ -201,9 +201,11 @@ static gboolean process_key(IBusEngine *base,guint keyval,guint keycode,guint st
         }
         return FALSE;
     }
+    /* A key pressed before Shift may be released during the tap.
+     * Only a press while Shift is down establishes a chord. */
+    if(state&IBUS_RELEASE_MASK) return FALSE;
     self->shift_tap=FALSE;
     if(!(state&IBUS_SHIFT_MASK)) self->shift_keys=0;
-    if(state&IBUS_RELEASE_MASK) return FALSE;
     unsigned shortcuts=mods&~(unsigned)SZ_MOD_CAPS;
     if(!shortcuts && (keyval==IBUS_KEY_Zenkaku_Hankaku || keyval==IBUS_KEY_Zenkaku ||
                  keyval==IBUS_KEY_Hankaku || keyval==IBUS_KEY_Eisu_toggle)) {toggle(self);return TRUE;}
@@ -270,8 +272,12 @@ static void content_type(IBusEngine *base,guint purpose,guint hints) {
     }
 }
 static void property_activate(IBusEngine *base,const gchar *name,guint state) {
-    (void)state;
-    if(!strcmp(name,"InputMode")) toggle((ShizcIBus*)base);
+    ShizcIBus *self=(ShizcIBus*)base;
+    /* PROP_TYPE_TOGGLE carries a target state. A duplicate notification
+     * must not commit the preedit or reverse the previous change. */
+    if(!strcmp(name,"InputMode") &&
+       (state==PROP_STATE_CHECKED || state==PROP_STATE_UNCHECKED) &&
+       self->japanese!=(state==PROP_STATE_CHECKED)) toggle(self);
 }
 static void page_up(IBusEngine *base) {
     ShizcIBus *self=(ShizcIBus*)base;

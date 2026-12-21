@@ -1,3 +1,13 @@
+shizc (0.1.6) unstable; urgency=medium
+
+  * Keep Shift taps, mode changes and edited romaji aligned with the UI.
+  * Handle keypad Tab and ISO Enter and avoid redundant IBus hide signals.
+  * Skip duplicate search suffixes on difficult readings and check the
+    deadline while removing search states.
+  * Exercise queued IBus input with mixed scripts and varying key intervals.
+
+ -- shizc contributors <shizc@localhost>  Tue, 22 Dec 2026 07:00:00 +0900
+
 shizc (0.1.5) unstable; urgency=medium
 
   * Include shizc documentation in Debian slim release tests for both

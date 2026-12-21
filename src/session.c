@@ -279,6 +279,13 @@ static int replace(shizc_session *s,size_t from,size_t to,const char *text,
         if(compose(trial,literal,cursor,left,sizeof(left),NULL,0)<0)
             return failure(s,"Invalid input cursor");
         size_t before=chars(left);
+        /* Navigation and deletion materialize the suffix as visible text.
+         * Inserting n before n (or z before h) can consume its first key.
+         * Advance past consumed keys so the next insert cannot split the
+         * completed rule. Keep the original keystrokes for F9/F10. */
+        size_t after=caret>before?caret-before:0;
+        for(size_t right=chars(trial+cursor);right>after;--right)
+            cursor=next(trial,length,cursor);
         if(before<caret) caret=before;
     }
     if(s->spelling[0]) erase(s->spelling,sizeof(s->spelling));

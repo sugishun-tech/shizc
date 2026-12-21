@@ -376,6 +376,18 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < sizeof samples / sizeof samples[0]; ++i) {
         CHECK(shizc_convert(e, samples[i], r, error, sizeof error) == 0); check_results(r, samples[i]);
     }
+    /* Multiple segmentations and POS tags yield identical kana. Previously
+       the entire search budget was spent on the unchanged reading, so
+       cycling with Space could never display an alternative. Freeze only
+       the test clock to exercise the state limit independently of CPU load. */
+    char repeated[10 * (sizeof "あれ" - 1) + 1] = "";
+    clock_calls = 0; clock_expire_after = UINT32_MAX;
+    for (unsigned i = 0; i < 10; ++i) strcat(repeated, "あれ");
+    CHECK(shizc_convert(e, repeated, r, error, sizeof error) == 0);
+    CHECK(r->count > 1); check_results(r, repeated);
+    clock_calls = clock_expire_after = 0;
+    CHECK(shizc_convert(e, "にほんご", r, error, sizeof error) == 0);
+    CHECK(!strcmp(r->items[0].text, "日本語")); check_results(r, "にほんご");
     const char *invalid[] = {"\xc0\x80", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\x80", "\xe3\x81", "a\nb"};
     for (size_t i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) {
         CHECK(shizc_convert(e, invalid[i], r, error, sizeof error) == -1); CHECK(r->count == 0); CHECK(error[0]);

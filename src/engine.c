@@ -522,12 +522,39 @@ static Priority pop_state(shizc_engine *e) {
     }
     e->heap[i] = tail; return top;
 }
+/* Compare surface bytes across different word boundaries. Stop at a
+   shared tail and cap the comparison at one output buffer. */
+static int same_suffix(const shizc_engine *e, uint32_t i, uint32_t j) {
+    size_t ai = 0, bj = 0, remaining = SHIZC_MAX_OUTPUT;
+    while (i != j) {
+        if (i == NONE || j == NONE) return 0;
+        const Node *a = &e->nodes[e->states[i].node];
+        const Node *b = &e->nodes[e->states[j].node];
+        size_t n = a->value_len - ai;
+        if (n > b->value_len - bj) n = b->value_len - bj;
+        if (n >= remaining || memcmp(a->value + ai, b->value + bj, n)) return 0;
+        ai += n; bj += n; remaining -= n;
+        if (ai == a->value_len) { ai = 0; i = e->states[i].next; }
+        if (bj == b->value_len) { bj = 0; j = e->states[j].next; }
+    }
+    return ai == bj;
+}
 static void alternatives(shizc_engine *e, size_t length, shizc_result *result) {
+    int64_t *seen = NULL;
     e->state_count = e->heap_count = 0;
     for (uint32_t p = e->ends[length]; p != NONE; p = e->nodes[p].next_end)
         if (push_state(e, p, NONE, connection(e, e->nodes[p].rid, 0))) return;
     for (size_t expansions = 0; e->heap_count && expansions < MAX_EXPANSIONS &&
                                result->count < SHIZC_MAX_CANDIDATES - 1; ++expansions) {
+        /* Popping duplicates need not push any states or sample the clock.
+           Reuse the finished Viterbi pass's scratch space on long searches. */
+        if (expansions && !(expansions & 255u)) {
+            if (budget_exhausted(e)) return;
+            if (!seen) {
+                seen = e->best_lid_cost;
+                memset(seen, 0, e->pos * sizeof *seen);
+            }
+        }
         Priority top = pop_state(e);
         /* Subtract the low half first for exact division even on negatives. */
         uint32_t index = (uint32_t)top;
@@ -543,6 +570,19 @@ static void alternatives(shizc_engine *e, size_t length, shizc_result *result) {
             }
             if (p == NONE) { output[bytes] = 0; add_candidate(result, output, estimate); }
             continue;
+        }
+        /* Equal start and left POS give the same possible prefixes and
+           transition costs. A* pops the cheapest equivalent suffix first.
+           Collisions only evict an entry, never suppress a distinct path. */
+        if (seen) {
+            uint32_t slot = (n->lid + n->start * 53u) % e->pos;
+            if (seen[slot]) {
+                uint32_t previous = (uint32_t)seen[slot] - 1;
+                const Node *old = &e->nodes[e->states[previous].node];
+                if (old->start == n->start && old->lid == n->lid &&
+                    same_suffix(e, previous, index)) continue;
+            }
+            seen[slot] = index + 1;
         }
         /* estimate includes the best prefix through n. Recover the suffix
            at this boundary once for all possible predecessors. */

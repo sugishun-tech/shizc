@@ -49,7 +49,13 @@ system lexicon search. The converter caches the best predecessors by
 right and left POS and clears only entries touched at the previous
 boundary. A single full-reading lookup handles the user dictionary.
 Viterbi decoding finds the lowest-cost path through this lattice.
-A bounded backward search produces other complete readings.
+A bounded backward search produces other complete readings. After 256
+expansions it reuses the forward pass's cost buffer to remember recent
+suffixes. At a given input boundary, suffixes with identical output bytes
+and the same left POS have identical possible prefixes and connection
+costs. The first one removed from the queue has minimum cost. A later
+equivalent suffix can be skipped even if it has different word boundaries.
+The cache verifies matches byte for byte. A collision only evicts an entry.
 
 The engine enforces a cooperative 50 ms budget and separate work limits.
 If lattice construction times out, the session retains the preedit.

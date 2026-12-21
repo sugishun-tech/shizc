@@ -46,7 +46,7 @@ static char last_commit[SHIZC_MAX_OUTPUT],last_preedit[SHIZC_MAX_OUTPUT];
 static char lookup_selected[SHIZC_MAX_OUTPUT],lookup_page_first[SHIZC_MAX_OUTPUT];
 static char lookup_second[SHIZC_MAX_OUTPUT],lookup_tenth[SHIZC_MAX_OUTPUT];
 static guint focus_mode,lookup_count,lookup_cursor;
-static gboolean preedit_visible,lookup_visible;
+static gboolean preedit_visible,lookup_visible,auxiliary_visible;
 static guint preedit_cursor;
 
 static void signal_received(GDBusConnection *connection,const gchar *sender,
@@ -70,6 +70,10 @@ static void signal_received(GDBusConnection *connection,const gchar *sender,
         preedit_cursor=cursor;
         assert(cursor<=(guint)g_utf8_strlen(last_preedit,-1));++preedits;
         g_object_unref(object);g_variant_unref(variant);
+    } else if(!strcmp(name,"UpdateAuxiliaryText")) {
+        g_variant_get_child(parameters,1,"b",&auxiliary_visible);
+    } else if(!strcmp(name,"HideAuxiliaryText")) {
+        auxiliary_visible=FALSE;
     } else if(!strcmp(name,"HideLookupTable")) {
         lookup_visible=FALSE;
     } else if(!strcmp(name,"UpdateLookupTable")) {
@@ -129,6 +133,10 @@ static gboolean key(guint keyval,guint state) {
 static void empty_method(const char *name) {
     GVariant *r=method(ENGINE_IFACE,name,NULL);g_variant_unref(r);
 }
+static void panel_mode(guint state) {
+    GVariant *r=method(ENGINE_IFACE,"PropertyActivate",g_variant_new("(su)","InputMode",state));
+    g_variant_unref(r);
+}
 static void content_type(guint purpose,guint hints) {
     GVariant *r=method("org.freedesktop.DBus.Properties","Set",
         g_variant_new("(ssv)",ENGINE_IFACE,"ContentType",g_variant_new("(uu)",purpose,hints)));
@@ -169,7 +177,9 @@ static void event_trace(void) {
     stroke('n',0,TRUE,"かn",2,-1,NULL);
     stroke(IBUS_KEY_Left,0,TRUE,"かn",1,-1,NULL);
     stroke(IBUS_KEY_Right,0,TRUE,"かn",2,-1,NULL);
+    unsigned before_return=signals;
     stroke(IBUS_KEY_Return,0,TRUE,"",0,-1,"かん");
+    assert(signals==before_return+2); /* commit and preedit, no redundant hides */
     stroke(IBUS_KEY_Return,0,FALSE,"",0,-1,NULL);
     type("nihongo");
     stroke(IBUS_KEY_space,0,TRUE,"日本語",3,0,NULL);
@@ -221,6 +231,138 @@ static void event_trace(void) {
     content_type(IBUS_INPUT_PURPOSE_FREE_FORM,0);
     stroke(IBUS_KEY_Return,0,FALSE,"",0,-1,NULL);
     assert(commits==before+2);
+
+    /* Fast rollover: the o was pressed BEFORE Shift. Its late release
+     * must not turn this Shift tap into a chord and leave ASCII latched. */
+    shifted("G");
+    assert(key('o',0));
+    assert(!key(IBUS_KEY_Shift_L,0));
+    assert(!key('o',IBUS_SHIFT_MASK|IBUS_RELEASE_MASK));
+    assert(key(IBUS_KEY_Shift_L,IBUS_SHIFT_MASK|IBUS_RELEASE_MASK));
+    type("ka");
+    stroke(IBUS_KEY_Return,0,TRUE,"",0,-1,"Goか");
+
+    /* Repeated panel notifications must not flip the input mode again. */
+    type("kan");
+    panel_mode(PROP_STATE_CHECKED);
+    assert(commits==before+3 && !strcmp(last_preedit,"かn"));
+    panel_mode(PROP_STATE_UNCHECKED);
+    panel_mode(PROP_STATE_UNCHECKED);
+    assert(commits==before+4 && !strcmp(last_commit,"かん") && !key('a',0));
+    panel_mode(PROP_STATE_CHECKED);
+
+    stroke(IBUS_KEY_KP_Tab,0,FALSE,"",0,-1,NULL);
+    stroke(IBUS_KEY_ISO_Enter,0,FALSE,"",0,-1,NULL);
+    type("nihongo");
+    stroke(IBUS_KEY_KP_Tab,0,TRUE,"日本語",3,0,NULL);
+    stroke(IBUS_KEY_ISO_Enter,0,TRUE,"",0,-1,"日本語");
+}
+/* Queue multiple requests before reading replies. The ordinary stroke()
+ * helper waits for each reply, so it cannot exercise a backlog of keys. */
+static guint outstanding;
+static void burst_done(GObject *source,GAsyncResult *result,gpointer data) {
+    GError *error=NULL;
+    GVariant *r=g_dbus_connection_call_finish(G_DBUS_CONNECTION(source),result,&error);
+    if(error) g_error("burst: %s",error->message);
+    gboolean consumed;
+    g_variant_get(r,"(b)",&consumed);
+    g_variant_unref(r);
+    assert(consumed==GPOINTER_TO_INT(data));
+    if(!--outstanding) g_main_loop_quit(loop);
+}
+static void send_key(guint sym,guint state,gboolean handled) {
+    ++outstanding;
+    g_dbus_connection_call(client,NULL,ENGINE_PATH,ENGINE_IFACE,"ProcessKeyEvent",
+        g_variant_new("(uuu)",sym,0u,state),G_VARIANT_TYPE("(b)"),
+        G_DBUS_CALL_FLAGS_NONE,4000,NULL,burst_done,GINT_TO_POINTER(handled));
+}
+static void drain_burst(void) {
+    if(outstanding) g_main_loop_run(loop);
+    while(g_main_context_pending(NULL)) g_main_context_iteration(NULL,FALSE);
+}
+static void limit_recovery(void) {
+    /* Finalizing the trailing n would exceed the conversion byte limit.
+     * A held key must neither discard text nor wedge subsequent editing. */
+    unsigned before=commits;
+    GString *expected=g_string_new(NULL);
+    for(unsigned i=0;i<340;++i) {
+        send_key('a',0,TRUE);
+        g_string_append(expected,"あ");
+    }
+    send_key('1',0,TRUE);send_key('2',0,TRUE);send_key('n',0,TRUE);
+    g_string_append(expected,"12n");
+    for(unsigned i=0;i<32;++i) send_key(IBUS_KEY_space,0,TRUE);
+    drain_burst();
+    assert(auxiliary_visible && !lookup_visible && !strcmp(last_preedit,expected->str));
+    assert(key(IBUS_KEY_BackSpace,0) && !auxiliary_visible);
+    g_string_truncate(expected,expected->len-1);
+    assert(key(IBUS_KEY_Return,0) && !strcmp(last_commit,expected->str));
+    assert(commits==before+1 && !preedit_visible);
+    type("nihongo");
+    assert(key(IBUS_KEY_space,0) && key(IBUS_KEY_Return,0));
+    assert(commits==before+2 && !strcmp(last_commit,"日本語") && !lookup_visible);
+    g_string_free(expected,TRUE);
+}
+static void random_bursts(void) {
+    /* Complete chunks have known outputs independent of their neighbours. */
+    static const char *const chunks[][2]={
+        {"a","あ"},{"kyo","きょ"},{"shi","し"},{"nn","ん"},{"tta","った"},
+        {"ga","が"},{"z.","…"},{"zh","←"},{"-","ー"},{",","、"},{"9","9"},
+        {"カ","か"},{"あ","あ"},{"語","語"},{"Ａ","Ａ"},{"ｶ","ｶ"},
+        {"π","π"},{"🙂","🙂"},{"𠮷","𠮷"},{"が","が"}
+    };
+    guint64 seed=20261222;
+    const char *value=g_getenv("SHIZC_TEST_SEED");
+    if(value) assert(g_ascii_string_to_unsigned(value,10,0,G_MAXUINT32,&seed,NULL));
+    GRand *random=g_rand_new_with_seed((guint32)seed);
+    unsigned events=0,before=commits;
+    gint64 slowest=0;
+    for(unsigned round=0;round<128;++round) {
+        GString *expected=g_string_new(NULL);
+        gint count=g_rand_int_range(random,4,40);
+        for(gint j=0;j<count;++j) {
+            gint k=g_rand_int_range(random,0,G_N_ELEMENTS(chunks));
+            g_string_append(expected,chunks[k][1]);
+            for(const char *p=chunks[k][0];*p;p=g_utf8_next_char(p)) {
+                guint sym=g_utf8_get_char(p);
+                if(sym>=128) sym|=0x01000000u;
+                send_key(sym,0,TRUE);
+                send_key(sym,IBUS_RELEASE_MASK,FALSE);
+                /* Alternate full bursts with partial batches and slower typing. */
+                if(round%4==0 && g_rand_int_range(random,0,5)==0) {
+                    events+=outstanding;
+                    drain_burst();
+                    g_usleep(g_rand_int_range(random,1,round%32?5:51)*1000u);
+                }
+            }
+        }
+        if(round%3==0) {
+            send_key(IBUS_KEY_space,0,TRUE);
+            send_key(IBUS_KEY_Down,0,TRUE);
+            send_key(IBUS_KEY_Escape,0,TRUE);
+        } else {
+            send_key('x',0,TRUE);
+            send_key(IBUS_KEY_BackSpace,0,TRUE);
+            send_key(IBUS_KEY_Left,0,TRUE);
+            send_key(IBUS_KEY_Right,0,TRUE);
+        }
+        send_key('c',IBUS_CONTROL_MASK,FALSE);
+        send_key(IBUS_KEY_Return,0,TRUE);
+        send_key(IBUS_KEY_Return,IBUS_RELEASE_MASK,FALSE);
+        events+=outstanding;
+        gint64 start=g_get_monotonic_time();
+        drain_burst();
+        gint64 elapsed=g_get_monotonic_time()-start;
+        if(elapsed>slowest) slowest=elapsed;
+        if(commits!=before+round+1 || strcmp(last_commit,expected->str) ||
+           preedit_visible || lookup_visible)
+            g_error("seed=%u round=%u expected [%s] got [%s]",
+                    (unsigned)seed,round,expected->str,last_commit);
+        g_string_free(expected,TRUE);
+    }
+    g_rand_free(random);
+    printf("IBus bursts: seed=%u events=%u commits=%u longest final batch=%.3f ms\n",
+           (unsigned)seed,events,commits-before,slowest/1000.0);
 }
 static size_t resident_kib(void) {
     FILE *f=fopen("/proc/self/statm","r");
@@ -359,6 +501,8 @@ int main(int argc,char **argv) {
     assert(signals==before_idle); /* no redundant redraw IPC for unchanged UI */
     empty_method("Reset");
     event_trace();
+    limit_recovery();
+    random_bursts();
     /* Sustained real D-Bus dispatch catches lifetime errors and leaks in UI
      * objects. It is still not a graphical compositor/physical-keyboard test. */
     size_t rss_before=resident_kib();

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.6 (2026-12-22)
+
+- A Shift tap now exits temporary ASCII even if the previous letter is
+  released during the tap. Repeated IBus mode notifications no longer
+  toggle the mode twice or commit text unexpectedly. Keypad Tab and
+  ISO Enter follow the usual conversion and commit bindings.
+- Keep the cursor past completed romaji rules when typing before an
+  existing letter. For example, `n`, Home, `n`, `a` now gives `んあ`.
+- Skip equivalent suffixes during long candidate searches so repeated
+  readings such as ten copies of `あれ` can offer alternatives. Check the
+  time budget even while discarding duplicate states.
+- Avoid redundant IBus hide signals on ordinary commits. Add a repeatable
+  [burst test](docs/README.md#development-and-tests) for asynchronous keys.
+  The dictionary format and user files are unchanged.
+
 ## 0.1.5 (2026-12-19)
 
 - Fix release tests on Debian slim by including shizc documentation during

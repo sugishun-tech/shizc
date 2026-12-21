@@ -8,6 +8,12 @@
 
 static shizc_session *session;
 static shizc_engine *engine;
+static size_t characters(const char *text) {
+    size_t count=0;
+    for(const unsigned char *p=(const unsigned char*)text;*p;++p)
+        count+=(*p&0xc0u)!=0x80u;
+    return count;
+}
 static void invariant(void) {
     assert(session->length==strlen(session->raw));
     assert(session->length<SHIZC_MAX_INPUT && session->cursor<=session->length);
@@ -21,11 +27,12 @@ static void invariant(void) {
         assert(session->literal[i]<=2);
         if(session->literal[i]) assert((unsigned char)session->raw[i]<0x80);
     }
-    size_t count=0;
-    for(const unsigned char *p=(const unsigned char*)session->preedit;*p;++p)
-        count+=(*p&0xc0u)!=0x80u;
+    size_t count=characters(session->preedit);
     assert(session->preedit_cursor<=count);
-    if(session->mode==SZ_EDIT) assert(strlen(session->preedit)<SHIZC_MAX_INPUT);
+    if(session->mode==SZ_EDIT) {
+        assert(strlen(session->preedit)<SHIZC_MAX_INPUT);
+        assert(characters(session->raw+session->cursor)==count-session->preedit_cursor);
+    }
     if(session->mode==SZ_CONVERTED) {
         assert(session->candidates.count>0 && session->candidates.count<=SHIZC_MAX_CANDIDATES);
         assert(session->selected<session->candidates.count);
@@ -96,6 +103,28 @@ int main(int argc,char **argv) {
     }
     clear();type("ny");preedit("ny");key(SZ_KEY_BACKSPACE,0,0);preedit("n");
     type("a");preedit("な");
+    /* A completed rule can consume a key to the right of the insertion
+     * point. The next key must start after the whole rule, even mid-line. */
+    clear();type("n");key(SZ_KEY_HOME,0,0);type("n");preedit("ん");
+    assert(session->cursor==session->length && session->preedit_cursor==1);
+    type("a");preedit("んあ");
+    assert(key(SZ_KEY_F10,0,0)==1);preedit("nna");
+    clear();type("nyka");key(SZ_KEY_HOME,0,0);type("n");preedit("んyか");
+    assert(session->preedit_cursor==1);
+    type("a");preedit("んあyか");
+    assert(key(SZ_KEY_DELETE,0,0)==1);preedit("んあか");
+    clear();type("h");key(SZ_KEY_HOME,0,0);type("z");preedit("←");
+    type("a");preedit("←あ");
+    /* An unconsumed character on the right must stay in place. */
+    clear();type("ka");key(SZ_KEY_HOME,0,0);type("na");preedit("なか");
+    clear();type("k");key(SZ_KEY_HOME,0,0);type("k");preedit("っk");
+    assert(session->preedit_cursor==1);
+    type("yo");preedit("きょk");assert(session->preedit_cursor==2);
+    clear();type("w");key(SZ_KEY_HOME,0,0);type("w");preedit("ww");
+    assert(session->preedit_cursor==1);
+    type("a");preedit("わw");assert(session->preedit_cursor==1);
+    clear();type("o");key(SZ_KEY_HOME,0,0);type("kyo");preedit("きょお");
+    assert(session->preedit_cursor==2);
     clear();type("n");key(SZ_KEY_RIGHT,0,0);key(SZ_KEY_END,0,0);
     key(SZ_KEY_DELETE,0,0);type("ya");preedit("にゃ");
     clear();type("nn");key(SZ_KEY_BACKSPACE,0,0);preedit("");

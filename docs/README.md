@@ -31,6 +31,17 @@ runs GIO, startup and IBus protocol tests. `make check` combines these three
 suites. `make check-sanitize` repeats them under ASan and UBSan with leak
 detection disabled.
 
+The IBus peer test queues presses and releases in bursts, mixing romaji,
+direct Unicode, cursor edits, conversion and shortcuts. It varies the
+gaps between batches from zero to 50 ms. It checks replies as well as
+the exact committed text. The reported batch time includes draining
+multiple pending requests. To repeat a sequence, use the printed seed.
+
+```sh
+make build/test_ibus build/shizc.dat
+SHIZC_TEST_SEED=20261222 build/test_ibus build/shizc.dat
+```
+
 `make check-desktop` uses a private daemon and temporary configuration.
 Read its output for `SKIP` if the environment lacks a prerequisite. A skipped
 run leaves real-daemon input unverified. Application and physical keyboard

@@ -32,7 +32,7 @@ start at the install command.
 
 ```sh
 sha256sum --check SHA256SUMS
-sudo apt install ./shizc_0.1.5_amd64.deb ibus-gtk ibus-gtk3 ibus-gtk4 im-config
+sudo apt install ./shizc_0.1.6_amd64.deb ibus-gtk ibus-gtk3 ibus-gtk4 im-config
 shizc --version
 /usr/libexec/ibus-engine-shizc --version
 shizc --romaji --limit 1 nihongo
@@ -56,7 +56,7 @@ set -eu
 git fetch origin --tags
 git switch main
 test -z "$(git status --porcelain)"
-version=0.1.5
+version=0.1.6
 python3 tools/check_release.py "$version"
 python3 tests/test_release.py
 test -z "$(git tag --list "$version")"
@@ -66,7 +66,7 @@ git push origin "refs/tags/$version"
 ```
 
 The single workflow in `.github/workflows/release.yml` accepts bare numeric
-tags such as `0.1.5`. Prefixes, suffixes and leading zeroes fail validation.
+tags such as `0.1.6`. Prefixes, suffixes and leading zeroes fail validation.
 The read-only job exports the pushed commit and pulls a fresh
 `debian:stable-slim` amd64 image. It checks the image codename against
 APT's signed stable index, logs installed versions, tests and builds in the

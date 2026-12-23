@@ -66,7 +66,31 @@ int main(int argc,char **argv) {
     if(!engine) {fprintf(stderr,"test_session: %s\n",error);return 1;}
     session=calloc(1,sizeof(*session));assert(session);
     assert(key(SZ_KEY_ENTER,0,0)==0);
-    assert(key(SZ_KEY_SPACE,0,0)==0);
+    assert(key(SZ_KEY_SPACE,0,0)==1 && !strcmp(session->commit,"　"));
+    drained();
+    assert(key(SZ_KEY_SPACE,0,SZ_MOD_SHIFT)==1 && !strcmp(session->commit," "));
+    drained();
+    assert(key(SZ_KEY_SPACE,0,SZ_MOD_CTRL)==0 && !session->commit[0]);
+    assert(key(SZ_KEY_TAB,0,0)==0);
+    type("!?123@#\\");preedit("！？１２３＠＃￥");
+    key(SZ_KEY_F10,0,0);preedit("!?123@#\\");
+    key(SZ_KEY_ESCAPE,0,0);key(SZ_KEY_ENTER,0,0);
+    assert(!strcmp(session->commit,"！？１２３＠＃￥"));drained();
+    type("n'a.,-[]zh");preedit("んあ。、ー「」←");clear();
+    type("A!?1");preedit("A!?1");clear();
+    type("kyou");assert(key(SZ_KEY_SPACE,0,SZ_MOD_SHIFT)==1);preedit("今日");
+    assert(session->candidates.count>=4);
+    assert(strstr(session->candidates.items[1].text,"年"));
+    assert(strchr(session->candidates.items[2].text,'/'));
+    assert(strchr(session->candidates.items[3].text,'-'));
+    key(SZ_KEY_SPACE,0,0);assert(session->selected==1);
+    key(SZ_KEY_SPACE,0,SZ_MOD_SHIFT);preedit("今日");clear();
+    type("ima");key(SZ_KEY_SPACE,0,0);preedit("今");
+    assert(session->candidates.count>=4);
+    assert(strstr(session->candidates.items[2].text,"時"));
+    assert(strlen(session->candidates.items[3].text)==8);
+    key(SZ_KEY_TEXT,'2',0);assert(strlen(session->commit)==5 && session->commit[2]==':');
+    drained();
     assert(key(SZ_KEY_BACKSPACE,0,0)==0);
     type("ka");preedit("か");
     assert(key(SZ_KEY_BACKSPACE,0,0)==1);preedit("");drained();
@@ -299,7 +323,7 @@ int main(int argc,char **argv) {
      * n to ん and producing 1024 bytes. Reject just that edit, then recover. */
     clear();type("ny");
     for(size_t i=0;i<340;++i) type("ka");
-    type("1");assert(strlen(session->preedit)==1023);
+    type("w");assert(strlen(session->preedit)==1023);
     assert(key(SZ_KEY_HOME,0,0)==1 && key(SZ_KEY_RIGHT,0,0)==1);
     assert(key(SZ_KEY_DELETE,0,0)==-1 && session->error[0]);
     assert(!strncmp(session->preedit,"nyか",5) && session->preedit_cursor==1);

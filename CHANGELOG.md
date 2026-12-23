@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.7 (2026-12-24)
+
+- Use full-width spaces, symbols, yen and digits in Japanese input.
+  Shift+Space inserts an ASCII space when the preedit is empty.
+- Offer local dates for きょう and times for いま after the first candidate.
+
 ## 0.1.6 (2026-12-22)
 
 - A Shift tap now exits temporary ASCII even if the previous letter is

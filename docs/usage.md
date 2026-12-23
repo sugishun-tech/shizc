@@ -8,7 +8,8 @@ The engine starts in Japanese mode. Keep the desktop's keyboard layout.
 | Key | Action |
 | --- | --- |
 | 半角/全角 or the IBus input mode control | Commit an active composition and toggle Japanese/direct input |
-| Space, Tab or Henkan | Convert the reading, then cycle forward |
+| Space / Shift+Space with no preedit | Insert a full-width / ASCII space in Japanese mode |
+| Space, Tab or Henkan with a preedit | Convert the reading, then cycle forward |
 | Shift+Space or Shift+Tab | Cycle backward once the candidate list is open |
 | Up / Down | Previous / next candidate |
 | PageUp / PageDown | Previous / next page, wrapping at the ends |
@@ -35,6 +36,17 @@ letter during the tap. Overlapping the two Shift keys cancels the
 tap. Releasing the Shift used for a letter leaves the word intact.
 Shortcuts with Ctrl, Alt or Super pass through to the application.
 Keypad Tab and ISO Enter work like Tab and Enter.
+
+Japanese composition widens digits and symbols (e.g. １２３！？).
+Backslash and ¥ produce ￥. The romaji rules still take precedence,
+including 、。ー「」 and the z shortcuts. Use F10 for the original ASCII
+keys. Temporary ASCII and direct input keep their original width.
+
+Convert the entire reading `kyou` (きょう, 今日) or `ima` (いま, 今).
+The first dictionary candidate stays selected. Press Space again or use
+keys 2–4 for dates (2026年12月24日, 2026/12/24, 2026-12-24) or times
+(09:05, 9時05分, 09:05:07). Values use the system's local time at
+conversion and stay fixed until you cancel and convert again.
 
 A trailing `n` stays editable. Enter finalizes it as `ん`, and Space uses
 `ん` for conversion. The two keys in `nn` produce one `ん` and are both

@@ -213,7 +213,7 @@ int shizc_katakana(const char *input, char *output, size_t capacity, int halfwid
     memcpy(output, buffer, used+1); return (int)used;
 }
 
-int shizc_hiragana(const char *input, char *output, size_t capacity) {
+static int normalize_kana(const char *input, char *output, size_t capacity, int japanese, int finalize) {
     if (!input || !output || !capacity) return -1;
     size_t n = bounded_length(input, SHIZC_MAX_OUTPUT);
     if (n >= SHIZC_MAX_OUTPUT) return -1;
@@ -223,10 +223,29 @@ int shizc_hiragana(const char *input, char *output, size_t capacity) {
         if(!bytes) return -1;
         i+=bytes;
         if ((cp>=0x30a1 && cp<=0x30f6) || cp==0x30fd || cp==0x30fe) cp-=0x60;
+        /* Widen only after trie matching so n', z shortcuts and punctuation
+         * rules still consume the original keys. Leave pending letters alone. */
+        /* Preserve t' and d' during editing. Replaying a widened apostrophe
+         * on cursor movement would split a trie prefix such as t'yu. */
+        int prefix=!finalize && cp==0x27 && i>=2 &&
+                   (lower_ascii(input[i-2])=='t' || lower_ascii(input[i-2])=='d');
+        if (japanese && !prefix) {
+            if (cp=='\\' || cp==0xa5) cp=0xffe5;
+            else if (cp==' ') cp=0x3000;
+            else if ((cp>='!' && cp<='@') || (cp>='[' && cp<='`') ||
+                     (cp>='{' && cp<='~')) cp+=0xfee0;
+        }
         if (append_cp(buffer,sizeof(buffer),&used,cp)) return -1;
     }
     if (used>=capacity) return -1;
     memcpy(output,buffer,used+1); return (int)used;
+}
+
+int shizc_hiragana(const char *input, char *output, size_t capacity) {
+    return normalize_kana(input,output,capacity,0,0);
+}
+int shizc_japanese(const char *input, char *output, size_t capacity, int finalize) {
+    return normalize_kana(input,output,capacity,1,finalize);
 }
 
 int shizc_latin(const char *input, char *output, size_t capacity, int fullwidth) {

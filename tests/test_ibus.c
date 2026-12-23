@@ -171,6 +171,11 @@ static void stroke(guint sym,guint state,gboolean handled,const char *text,
     }
 }
 static void event_trace(void) {
+    stroke(IBUS_KEY_space,0,TRUE,"",0,-1,"　");
+    stroke(IBUS_KEY_space,IBUS_SHIFT_MASK,TRUE,"",0,-1," ");
+    stroke(IBUS_KEY_Henkan,0,FALSE,"",0,-1,NULL);
+    stroke(IBUS_KEY_yen,0,TRUE,"￥",1,-1,NULL);
+    stroke(IBUS_KEY_Return,0,TRUE,"",0,-1,"￥");
     unsigned before=commits;
     stroke('k',0,TRUE,"k",1,-1,NULL);
     stroke('a',0,TRUE,"か",1,-1,NULL);
@@ -214,7 +219,7 @@ static void event_trace(void) {
     stroke(IBUS_KEY_Zenkaku,0,TRUE,"",0,-1,NULL);
     stroke(IBUS_KEY_grave,0,FALSE,"",0,-1,NULL);
     stroke(IBUS_KEY_Hankaku,0,TRUE,"",0,-1,NULL);
-    stroke(IBUS_KEY_grave,0,TRUE,"`",1,-1,NULL);
+    stroke(IBUS_KEY_grave,0,TRUE,"｀",1,-1,NULL);
     stroke(IBUS_KEY_Escape,0,TRUE,"",0,-1,NULL);
     stroke(IBUS_KEY_Zenkaku_Hankaku,IBUS_CONTROL_MASK,FALSE,"",0,-1,NULL);
     shifted("G");
@@ -289,8 +294,8 @@ static void limit_recovery(void) {
         send_key('a',0,TRUE);
         g_string_append(expected,"あ");
     }
-    send_key('1',0,TRUE);send_key('2',0,TRUE);send_key('n',0,TRUE);
-    g_string_append(expected,"12n");
+    send_key('k',0,TRUE);send_key('s',0,TRUE);send_key('n',0,TRUE);
+    g_string_append(expected,"ksn");
     for(unsigned i=0;i<32;++i) send_key(IBUS_KEY_space,0,TRUE);
     drain_burst();
     assert(auxiliary_visible && !lookup_visible && !strcmp(last_preedit,expected->str));
@@ -307,7 +312,7 @@ static void random_bursts(void) {
     /* Complete chunks have known outputs independent of their neighbours. */
     static const char *const chunks[][2]={
         {"a","あ"},{"kyo","きょ"},{"shi","し"},{"nn","ん"},{"tta","った"},
-        {"ga","が"},{"z.","…"},{"zh","←"},{"-","ー"},{",","、"},{"9","9"},
+        {"ga","が"},{"z.","…"},{"zh","←"},{"-","ー"},{",","、"},{"9","９"},
         {"カ","か"},{"あ","あ"},{"語","語"},{"Ａ","Ａ"},{"ｶ","ｶ"},
         {"π","π"},{"🙂","🙂"},{"𠮷","𠮷"},{"が","が"}
     };

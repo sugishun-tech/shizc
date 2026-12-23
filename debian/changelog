@@ -1,3 +1,10 @@
+shizc (0.1.7) unstable; urgency=medium
+
+  * Support Japanese space, full-width symbols, digits and yen.
+  * Offer local date and time candidates for today and now.
+
+ -- shizc contributors <shizc@localhost>  Thu, 24 Dec 2026 06:00:00 +0900
+
 shizc (0.1.6) unstable; urgency=medium
 
   * Keep Shift taps, mode changes and edited romaji aligned with the UI.

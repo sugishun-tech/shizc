@@ -4,6 +4,7 @@
 #include "shizc_input.h"
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 static void erase(void *memory, size_t length) {
     /* Debian/glibc guarantees this wipe is not optimized away. Its optimized
@@ -77,8 +78,9 @@ static int compose(const char *raw,const unsigned char *literal,size_t length,
             memcpy(part,text,n);part[n]='\0';
             /* A following literal run closes the roman composition. The last
              * run stays pending until Space/Enter, as in Mozc (n -> na/nya). */
-            int result=shizc_romaji(part,rendered,sizeof(rendered),finalize || end<length);
-            if(result<0 || shizc_hiragana(rendered,rendered,sizeof(rendered))<0) return -1;
+            int closed=finalize || end<length;
+            int result=shizc_romaji(part,rendered,sizeof(rendered),closed);
+            if(result<0 || shizc_japanese(rendered,rendered,sizeof(rendered),finalize)<0) return -1;
             n=strlen(rendered);text=rendered;
         }
         if(n>=capacity-used) return -1;
@@ -205,6 +207,37 @@ int shizc_session_page(shizc_session *s,int direction) {
     if(selected>=s->candidates.count) selected=s->candidates.count-1;
     return shizc_session_select(s,selected,0);
 }
+/* Snapshot once per conversion. Keep the dictionary winner and avoid
+ * duplicates even when a user dictionary contains a formatted value. */
+static void calendar_candidates(const char *reading,shizc_result *r) {
+    int date=!strcmp(reading,"きょう") || !strcmp(reading,"今日");
+    if(!date && strcmp(reading,"いま") && strcmp(reading,"今")) return;
+    time_t now=time(NULL);
+    struct tm t;
+    if(now==(time_t)-1 || !localtime_r(&now,&t)) return;
+    char values[3][64];
+    if(date) {
+        int y=t.tm_year+1900,m=t.tm_mon+1,d=t.tm_mday;
+        snprintf(values[0],sizeof(values[0]),"%04d年%d月%d日",y,m,d);
+        snprintf(values[1],sizeof(values[1]),"%04d/%02d/%02d",y,m,d);
+        snprintf(values[2],sizeof(values[2]),"%04d-%02d-%02d",y,m,d);
+    } else {
+        snprintf(values[0],sizeof(values[0]),"%02d:%02d",t.tm_hour,t.tm_min);
+        snprintf(values[1],sizeof(values[1]),"%d時%02d分",t.tm_hour,t.tm_min);
+        snprintf(values[2],sizeof(values[2]),"%02d:%02d:%02d",t.tm_hour,t.tm_min,t.tm_sec);
+    }
+    size_t pos=1;
+    for(size_t i=0;i<3;++i) {
+        size_t end=0;
+        while(end<r->count && strcmp(r->items[end].text,values[i])) ++end;
+        if(end<pos) continue;
+        if(end==r->count && r->count<SHIZC_MAX_CANDIDATES) ++r->count;
+        if(end==SHIZC_MAX_CANDIDATES) --end;
+        memmove(r->items+pos+1,r->items+pos,(end-pos)*sizeof(r->items[0]));
+        strcpy(r->items[pos].text,values[i]);
+        r->items[pos++].cost=r->items[0].cost;
+    }
+}
 static int convert(shizc_session *s,shizc_engine *engine,int direction) {
     if(!s->length) return 0;
     if(s->mode==SZ_CONVERTED) {
@@ -229,6 +262,7 @@ static int convert(shizc_session *s,shizc_engine *engine,int direction) {
     if(!s->candidates.count) {
         clear_candidates(s);return failure(s,"No conversion candidates");
     }
+    calendar_candidates(reading,&s->candidates);
     s->mode=SZ_CONVERTED;s->selected=0;
     return refresh(s)<0?-1:1;
 }
@@ -323,6 +357,10 @@ int shizc_session_key(shizc_session *s,shizc_engine *engine,
         if(!s->length) return 0;
         if(s->mode!=SZ_EDIT) {s->mode=SZ_EDIT;return refresh(s)<0?-1:1;}
         clear_preedit(s);return 1;
+    }
+    if(key==SZ_KEY_SPACE && !s->length) {
+        strcpy(s->commit,(modifiers&SZ_MOD_SHIFT)?" ":"　");
+        return 1;
     }
     if(key==SZ_KEY_SPACE || key==SZ_KEY_TAB)
         return convert(s,engine,(modifiers&SZ_MOD_SHIFT)?-1:1);

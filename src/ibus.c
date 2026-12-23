@@ -144,7 +144,8 @@ static void toggle(ShizcIBus *self) {
 }
 static enum shizc_key key_for(guint keyval) {
     switch(keyval) {
-        case IBUS_KEY_space: case IBUS_KEY_KP_Space: case IBUS_KEY_Henkan: return SZ_KEY_SPACE;
+        case IBUS_KEY_space: case IBUS_KEY_KP_Space: return SZ_KEY_SPACE;
+        case IBUS_KEY_Henkan: return SZ_KEY_TAB; /* Convert only, never insert space. */
         case IBUS_KEY_Return: case IBUS_KEY_KP_Enter: case IBUS_KEY_ISO_Enter: return SZ_KEY_ENTER;
         case IBUS_KEY_Escape: return SZ_KEY_ESCAPE;
         case IBUS_KEY_BackSpace: return SZ_KEY_BACKSPACE;

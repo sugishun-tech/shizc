@@ -304,6 +304,11 @@ def recover_transaction(root: Path, stage: Path) -> None:
             raise UpdateError(invalid_journal)
         if state["state"] == "prepared":
             check_destination(root)
+            # Detect an incomplete backup set before changing even one file.
+            for relative in TARGETS:
+                if state["existed"][relative]:
+                    with regular_reader(stage / "backup" / relative):
+                        pass
             for relative in TARGETS:
                 destination = root / relative
                 if state["existed"][relative]:
@@ -317,6 +322,12 @@ def recover_transaction(root: Path, stage: Path) -> None:
                     fsync_directory(destination.parent)
                 else:
                     destination.unlink(missing_ok=True)
+                    if destination.parent.exists():
+                        fsync_directory(destination.parent)
+            # The rollback is durable. Retire the journal before rmtree can
+            # remove any backup, even if cleanup itself is interrupted.
+            journal.unlink()
+            fsync_directory(stage)
             print("Recovered the previous dictionary before retrying.", file=sys.stderr)
     shutil.rmtree(stage)
     fsync_directory(root)
@@ -331,6 +342,11 @@ def install_transaction(root: Path, stage: Path) -> None:
         if existed[relative]:
             with regular_reader(destination) as stream:
                 copy_stream(stream, stage / "backup" / relative, allow_empty=True)
+    # Persist directory entries as well as file contents before publishing
+    # the recovery journal. The stage is a new directory under root.
+    for directory, _, _ in os.walk(stage / "backup", topdown=False):
+        fsync_directory(Path(directory))
+    fsync_directory(root)
     write_json(stage / "transaction.json", {"state": "prepared", "existed": existed})
     for relative in TARGETS:
         destination = root / relative

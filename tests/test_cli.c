@@ -38,6 +38,10 @@ int main(int argc,char **argv) {
     CHECK(setenv("XDG_CONFIG_HOME","/nonexistent-shizc-test-config",1)==0);
     char *version[]={program,"--version",NULL};
     CHECK(invoke(version,output,sizeof output,0)==0);CHECK(!strcmp(output,"shizc " SHIZC_VERSION "\n"));
+    char *help[]={program,"--help",NULL};
+    CHECK(invoke(help,output,sizeof output,0)==0 && strstr(output,"Usage: shizc"));
+    CHECK(invoke(help,NULL,0,1)==1);
+    CHECK(invoke(version,NULL,0,1)==1);
     char *empty[]={program,NULL};CHECK(invoke(empty,NULL,0,0)==2);
     const char *bad_limits[]={"0","33","-1","+1"," 1","-18446744073709551615","nonsense","9999999999999999999999"};
     for(size_t i=0;i<sizeof bad_limits/sizeof bad_limits[0];i++) {

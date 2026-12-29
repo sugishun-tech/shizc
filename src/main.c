@@ -34,8 +34,8 @@ int main(int argc, char **argv) {
     size_t limit=10;
     for (int i=1;i<argc;i++) {
         if (!endopts && !strcmp(argv[i],"--")) { endopts=1; continue; }
-        if (!endopts && !strcmp(argv[i],"--help")) { usage(stdout); return 0; }
-        if (!endopts && !strcmp(argv[i],"--version")) { puts("shizc " SHIZC_VERSION); return 0; }
+        if (!endopts && !strcmp(argv[i],"--help")) { usage(stdout); return fflush(stdout)==EOF || ferror(stdout); }
+        if (!endopts && !strcmp(argv[i],"--version")) { puts("shizc " SHIZC_VERSION); return fflush(stdout)==EOF || ferror(stdout); }
         if (!endopts && !strcmp(argv[i],"--romaji")) { romaji=1; continue; }
         if (!endopts && !strcmp(argv[i],"--json")) { json=1; continue; }
         if (!endopts && (!strcmp(argv[i],"--dictionary") || !strcmp(argv[i],"--user-dictionary") || !strcmp(argv[i],"--limit"))) {

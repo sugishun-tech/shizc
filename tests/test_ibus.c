@@ -261,6 +261,26 @@ static void event_trace(void) {
     type("nihongo");
     stroke(IBUS_KEY_KP_Tab,0,TRUE,"日本語",3,0,NULL);
     stroke(IBUS_KEY_ISO_Enter,0,TRUE,"",0,-1,"日本語");
+
+    /* Direct half-width input remains editable across all five previews. */
+    stroke(0x0100ff76u,0,TRUE,"ｶ",1,-1,NULL);
+    stroke(0x0100ff9eu,0,TRUE,"ｶﾞ",2,-1,NULL);
+    stroke(IBUS_KEY_F6,0,TRUE,"が",1,-1,NULL);
+    stroke(IBUS_KEY_F7,0,TRUE,"ガ",1,-1,NULL);
+    stroke(IBUS_KEY_F8,0,TRUE,"ｶﾞ",2,-1,NULL);
+    stroke(IBUS_KEY_F9,0,TRUE,"ｇａ",2,-1,NULL);
+    stroke(IBUS_KEY_F10,0,TRUE,"ga",2,-1,NULL);
+    stroke(IBUS_KEY_Escape,0,TRUE,"ｶﾞ",2,-1,NULL);
+    stroke(IBUS_KEY_Return,0,TRUE,"",0,-1,"ｶﾞ");
+
+    /* The panel cursor must stay before the literal K on both key edges. */
+    shifted("K");
+    stroke(IBUS_KEY_Home,0,TRUE,"K",0,-1,NULL);
+    stroke('w',0,TRUE,"wK",1,-1,NULL);
+    stroke('w',0,TRUE,"っK",1,-1,NULL);
+    stroke(IBUS_KEY_Left,0,TRUE,"っK",0,-1,NULL);
+    stroke('a',0,TRUE,"あっK",1,-1,NULL);
+    stroke(IBUS_KEY_Return,0,TRUE,"",0,-1,"あっK");
 }
 /* Queue multiple requests before reading replies. The ordinary stroke()
  * helper waits for each reply, so it cannot exercise a backlog of keys. */

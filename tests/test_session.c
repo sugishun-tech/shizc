@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
+#define _POSIX_C_SOURCE 200809L
 #include "session.h"
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static shizc_session *session;
 static shizc_engine *engine;
@@ -60,6 +62,23 @@ static void drained(void) {
 }
 static uint32_t rng=0x79292fe2u;
 static uint32_t rand32(void) {rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;return rng;}
+static void full_calendar(const char *dictionary) {
+    char path[]="/tmp/shizc-session-XXXXXX",error[256];
+    int fd=mkstemp(path);assert(fd>=0);
+    for(size_t i=1;i<SHIZC_MAX_CANDIDATES;++i)
+        assert(dprintf(fd,"いま\tentry-%zu\n",i)>0);
+    assert(close(fd)==0);
+    engine=shizc_engine_open(dictionary,path,error,sizeof(error));
+    assert(!unlink(path));assert(engine);
+    type("ima");assert(key(SZ_KEY_SPACE,0,0)==1);
+    preedit("entry-1");
+    assert(session->candidates.count==SHIZC_MAX_CANDIDATES);
+    assert(strchr(session->candidates.items[1].text,':'));
+    assert(!strcmp(session->candidates.items[4].text,"entry-2"));
+    assert(key(SZ_KEY_UP,0,0)==1);preedit("いま");
+    assert(key(SZ_KEY_ENTER,0,0)==1 && !strcmp(session->commit,"いま"));
+    drained();shizc_engine_close(engine);
+}
 int main(int argc,char **argv) {
     if(argc!=2) {fputs("test_session DICTIONARY\n",stderr);return 2;}
     char error[256];engine=shizc_engine_open(argv[1],NULL,error,sizeof(error));
@@ -147,6 +166,15 @@ int main(int argc,char **argv) {
     clear();type("w");key(SZ_KEY_HOME,0,0);type("w");preedit("ww");
     assert(session->preedit_cursor==1);
     type("a");preedit("わw");assert(session->preedit_cursor==1);
+    /* A literal suffix closes ww. Cursor motion and the next edit must
+     * remain at the visible boundary, even if the contraction is to its right. */
+    clear();type("K");key(SZ_KEY_HOME,0,0);type("ww");preedit("っK");
+    assert(session->preedit_cursor==1);type("a");preedit("っわK");
+    clear();type("wK");key(SZ_KEY_HOME,0,0);type("w");preedit("っK");
+    assert(key(SZ_KEY_LEFT,0,0)==1 && !session->preedit_cursor);
+    clear();type("xwwA");key(SZ_KEY_HOME,0,0);key(SZ_KEY_DELETE,0,0);
+    preedit("っA");assert(!session->preedit_cursor);
+    type("a");preedit("あっA");
     clear();type("o");key(SZ_KEY_HOME,0,0);type("kyo");preedit("きょお");
     assert(session->preedit_cursor==2);
     clear();type("n");key(SZ_KEY_RIGHT,0,0);key(SZ_KEY_END,0,0);
@@ -312,6 +340,19 @@ int main(int argc,char **argv) {
     /* Direct Unicode keyvals must commit and convert the displayed kana. */
     clear();assert(key(SZ_KEY_TEXT,0x30ab,0)==1);preedit("か");
     key(SZ_KEY_ENTER,0,0);assert(!strcmp(session->commit,"か"));
+    const uint32_t voiced[][2]={{0xff76,0xff9e},{0x304b,0x3099}};
+    const char *original[]={"ｶﾞ","か\u3099"};
+    for(size_t i=0;i<2;++i) {
+        clear();key(SZ_KEY_TEXT,voiced[i][0],0);key(SZ_KEY_TEXT,voiced[i][1],0);
+        preedit(original[i]);
+        key(SZ_KEY_F6,0,0);preedit("が");
+        key(SZ_KEY_F7,0,0);preedit("ガ");
+        key(SZ_KEY_F8,0,0);preedit("ｶﾞ");
+        key(SZ_KEY_F9,0,0);preedit("ｇａ");
+        key(SZ_KEY_F10,0,0);preedit("ga");
+        key(SZ_KEY_ESCAPE,0,0);preedit(original[i]);
+        key(SZ_KEY_ENTER,0,0);assert(!strcmp(session->commit,original[i]));drained();
+    }
     clear();
     const uint32_t katakana[]={0x30cb,0x30db,0x30f3,0x30b4};
     for(size_t i=0;i<sizeof(katakana)/sizeof(katakana[0]);++i)
@@ -364,7 +405,9 @@ int main(int argc,char **argv) {
     clear();
     const unsigned char *bytes=(const unsigned char*)session;
     for(size_t i=0;i<sizeof(*session);++i) assert(bytes[i]==0);
-    free(session);shizc_engine_close(engine);
+    shizc_engine_close(engine);
+    full_calendar(argv[1]);
+    free(session);
     puts("session: Mozc Shift/Caps, mixed ASCII/kana editing, candidates, limits, 25000 state transitions passed");
     return 0;
 }

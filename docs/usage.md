@@ -48,6 +48,10 @@ keys 2–4 for dates (2026年12月24日, 2026/12/24, 2026-12-24) or times
 (09:05, 9時05分, 09:05:07). Values use the system's local time at
 conversion and stay fixed until you cancel and convert again.
 
+F6–F10 handle direct half-width kana and combining voicing marks.
+For example, `ｶﾞ` previews as `が`, `ガ`, `ｶﾞ`, `ｇａ` and `ga` respectively.
+Esc restores the original input. Enter without a preview preserves `ｶﾞ`.
+
 A trailing `n` stays editable. Enter finalizes it as `ん`, and Space uses
 `ん` for conversion. The two keys in `nn` produce one `ん` and are both
 consumed. Type `kon'nichiha` or `konnnichiha` for `こんにちは`.

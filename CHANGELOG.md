@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.8 (2026-12-29)
+
+- Keep the caret on the correct side of kana formed next to literal ASCII.
+  Convert half-width kana and combining marks in F6–F10 previews.
+- Preserve the reading when inserting local dates and times. Use the last
+  candidate slot when the reading is already present. Allow reconversion
+  from a candidate stored in the destination result.
+- Reject missing or empty dictionary shards and prevent the compiler from
+  overwriting its inputs. Check backups before restoring and allow recovery
+  after interrupted cleanup. Report help and version output failures.
+- Add editing, IBus and recovery regressions and an optional full-dictionary
+  cost comparison with `make check-corpus`. No dictionary migration is needed.
+
 ## 0.1.7 (2026-12-24)
 
 - Use full-width spaces, symbols, yen and digits in Japanese input.

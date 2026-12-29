@@ -20,12 +20,14 @@ override LDFLAGS += -flto
 endif
 IBUS_CFLAGS = $(shell $(PKG_CONFIG) --cflags ibus-1.0 2>/dev/null)
 IBUS_LIBS = $(shell $(PKG_CONFIG) --libs ibus-1.0 2>/dev/null)
-CONFIG_TARGETS := shizc ibus-engine-shizc dictc test_input test_session test_session_edit test_engine test_sandbox test_cli test_dictc bench bench_input bench_latency test_gio_sandbox test_ibus test_ibus_address test_startup test_real_ibus
+CONFIG_TARGETS := shizc ibus-engine-shizc dictc test_input test_session test_session_edit test_engine test_corpus test_sandbox test_cli test_dictc bench bench_input bench_latency test_gio_sandbox test_ibus test_ibus_address test_startup test_real_ibus
 $(addprefix $(BUILD)/,$(CONFIG_TARGETS)): $(BUILD)/build.config
 CORE := $(BUILD)/engine.o $(BUILD)/input.o
 RUNTIME := $(CORE) $(BUILD)/sandbox.o
-DICT_TEXT := $(sort $(wildcard data/dictionary[0-9][0-9].txt))
-.PHONY: all core ibus check check-core check-scripts check-sanitize check-integration check-desktop benchmark clean install uninstall deb update-dictionary FORCE
+# A missing shard must not silently drop vocabulary or leave an old .dat in use.
+BUNDLED_DICT := $(foreach n,0 1 2 3 4 5 6 7 8 9,data/dictionary0$(n).txt)
+DICT_TEXT := $(sort $(BUNDLED_DICT) $(wildcard data/dictionary[0-9][0-9].txt))
+.PHONY: all core ibus check check-core check-corpus check-scripts check-sanitize check-integration check-desktop benchmark clean install uninstall deb update-dictionary FORCE
 all: core ibus
 define BUILD_CONFIGURATION
 CC=$(CC)
@@ -73,6 +75,10 @@ $(BUILD)/test_cli: tests/test_cli.c include/shizc.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c,$^) $(LDFLAGS) -o $@
 $(BUILD)/test_engine: tests/test_engine.c $(CORE) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c %.o,$^) $(LDFLAGS) -Wl,--wrap=clock_gettime -o $@
+$(BUILD)/test_corpus: tests/test_corpus.c src/dict_format.h $(CORE) | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c %.o,$^) $(LDFLAGS) -o $@
+check-corpus: $(BUILD)/test_corpus $(BUILD)/shizc.dat
+	$(BUILD)/test_corpus $(BUILD)/shizc.dat
 $(BUILD)/test_sandbox: tests/test_sandbox.c $(BUILD)/sandbox.o | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread $(filter %.c %.o,$^) $(LDFLAGS) -o $@
 $(BUILD)/bench: tools/bench.c $(RUNTIME) | $(BUILD)

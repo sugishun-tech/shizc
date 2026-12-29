@@ -539,13 +539,15 @@ static int same_suffix(const shizc_engine *e, uint32_t i, uint32_t j) {
     }
     return ai == bj;
 }
-static void alternatives(shizc_engine *e, size_t length, shizc_result *result) {
+static void alternatives(shizc_engine *e, const char *input, size_t length, shizc_result *result) {
     int64_t *seen = NULL;
+    /* Reserve one slot only until the unchanged reading has appeared. */
+    size_t limit = SHIZC_MAX_CANDIDATES - (strcmp(result->items[0].text, input) != 0);
     e->state_count = e->heap_count = 0;
     for (uint32_t p = e->ends[length]; p != NONE; p = e->nodes[p].next_end)
         if (push_state(e, p, NONE, connection(e, e->nodes[p].rid, 0))) return;
     for (size_t expansions = 0; e->heap_count && expansions < MAX_EXPANSIONS &&
-                               result->count < SHIZC_MAX_CANDIDATES - 1; ++expansions) {
+                               result->count < limit; ++expansions) {
         /* Popping duplicates need not push any states or sample the clock.
            Reuse the finished Viterbi pass's scratch space on long searches. */
         if (expansions && !(expansions & 255u)) {
@@ -568,7 +570,11 @@ static void alternatives(shizc_engine *e, size_t length, shizc_result *result) {
                 if (part->value_len >= SHIZC_MAX_OUTPUT - bytes) break;
                 memcpy(output + bytes, part->value, part->value_len); bytes += part->value_len;
             }
-            if (p == NONE) { output[bytes] = 0; add_candidate(result, output, estimate); }
+            if (p == NONE) {
+                output[bytes] = 0;
+                if (add_candidate(result, output, estimate) && bytes == length &&
+                    !memcmp(output, input, length)) limit = SHIZC_MAX_CANDIDATES;
+            }
             continue;
         }
         /* Equal start and left POS give the same possible prefixes and
@@ -603,6 +609,10 @@ int shizc_convert(shizc_engine *e, const char *reading, shizc_result *result,
         message(error, cap, "input must be UTF-8 text shorter than %d bytes", SHIZC_MAX_INPUT); return -1;
     }
     if (!length) { add_candidate(result, "", 0); return 0; }
+    /* A caller may reconvert a previous candidate into the same result.
+       Fallback edges borrow these bytes until the last alternative is built. */
+    char input[SHIZC_MAX_INPUT];
+    memcpy(input, reading, length + 1);
     e->budget_expired = 0;
     if (clock_gettime(CLOCK_MONOTONIC, &e->deadline)) {
         message(error, cap, "cannot start conversion timer"); return -1;
@@ -611,14 +621,14 @@ int shizc_convert(shizc_engine *e, const char *reading, shizc_result *result,
     if (e->deadline.tv_nsec >= 1000000000L) {
         e->deadline.tv_nsec -= 1000000000L; ++e->deadline.tv_sec;
     }
-    if (build_lattice(e, reading, length)) {
+    if (build_lattice(e, input, length)) {
         message(error, cap, e->budget_expired ? "conversion time limit exceeded" :
                                                "conversion resource limit exceeded"); return -1;
     }
     if (first_candidate(e, length, result)) {
         result->count = 0; message(error, cap, "converted text exceeds output limit"); return -1;
     }
-    alternatives(e, length, result);
-    add_candidate(result, reading, INF);
+    alternatives(e, input, length, result);
+    add_candidate(result, input, INF);
     return 0;
 }

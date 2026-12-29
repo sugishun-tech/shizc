@@ -31,6 +31,11 @@ runs GIO, startup and IBus protocol tests. `make check` combines these three
 suites. `make check-sanitize` repeats them under ASan and UBSan with leak
 detection disabled.
 
+Run `make check-corpus` separately for a longer offline test. It converts
+every reading in the bundled dictionary, compares the first candidate's
+cost with an independent dynamic program and checks that every list is
+ordered, contains the reading and has no duplicate text.
+
 The IBus peer test queues presses and releases in bursts, mixing romaji,
 direct Unicode, cursor edits, conversion and shortcuts. It varies the
 gaps between batches from zero to 50 ms. It checks replies as well as

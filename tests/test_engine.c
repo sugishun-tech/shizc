@@ -132,7 +132,26 @@ static void user_index_tests(const char *path) {
         char expected[32]; snprintf(expected, sizeof expected, "item-%u", i);
         CHECK(!strcmp(r->items[i].text, expected));
     }
+    CHECK(!strcmp(r->items[r->count - 1].text, "した"));
     check_results(r, "した"); shizc_engine_close(e);
+    /* If the first or last registration already supplies the raw reading,
+       the system word still fits into slot 32. */
+    const unsigned positions[] = {0, SHIZC_MAX_CANDIDATES - 2};
+    for (size_t j = 0; j < sizeof positions / sizeof positions[0]; ++j) {
+        unsigned raw = positions[j];
+        fd = open(user, O_WRONLY | O_TRUNC); CHECK(fd >= 0);
+        for (unsigned i = 0; i < SHIZC_MAX_CANDIDATES - 1; ++i) {
+            if (i == raw) CHECK(dprintf(fd, "ねこ\tねこ\n") > 0);
+            else CHECK(dprintf(fd, "ねこ\titem-%u\n", i) > 0);
+        }
+        CHECK(close(fd) == 0);
+        e = shizc_engine_open(path, user, error, sizeof error); CHECK(e);
+        CHECK(shizc_convert(e, "ねこ", r, error, sizeof error) == 0);
+        CHECK(r->count == SHIZC_MAX_CANDIDATES);
+        CHECK(!strcmp(r->items[raw].text, "ねこ"));
+        CHECK(!strcmp(r->items[r->count - 1].text, "猫"));
+        check_results(r, "ねこ"); shizc_engine_close(e);
+    }
     fd = open(user, O_WRONLY | O_TRUNC); CHECK(fd >= 0);
     for (unsigned i = 0; i < 4096; ++i) write_all(fd, "あ\t🧪-only\n", strlen("あ\t🧪-only\n"));
     CHECK(close(fd) == 0);
@@ -295,21 +314,18 @@ static void oracle_tests(shizc_engine *e, shizc_result *r) {
             qsort(expected.paths, expected.count, sizeof(Path), by_cost);
             CHECK(shizc_convert(e, reading, r, error, sizeof error) == 0);
             check_results(r, reading);
-            size_t limit = expected.count;
-            if (limit >= SHIZC_MAX_CANDIDATES) limit = SHIZC_MAX_CANDIDATES - 1;
-            CHECK(r->count >= limit);
-            int raw = 0;
+            size_t limit = expected.count < SHIZC_MAX_CANDIDATES ? expected.count : SHIZC_MAX_CANDIDATES;
+            CHECK(r->count == limit);
             for (size_t i = 0; i < limit; ++i) {
                 const shizc_candidate *c = &r->items[i];
+                /* Only the last slot may be filled by the raw fallback. */
+                if (i == SHIZC_MAX_CANDIDATES - 1 && !strcmp(c->text, reading)) break;
                 CHECK(c->cost == expected.paths[i].cost);
                 /* Tied paths need not be returned in qsort order. */
                 size_t j = 0;
                 while (j < expected.count && strcmp(c->text, expected.paths[j].text)) ++j;
                 CHECK(j < expected.count && c->cost == expected.paths[j].cost);
-                if (!strcmp(c->text, reading)) raw = 1;
             }
-            CHECK(r->count == limit + !raw);
-            if (!raw) CHECK(!strcmp(r->items[limit].text, reading));
         }
     }
     CHECK(shizc_convert(e, "う", r, error, sizeof error) == 0);
@@ -318,6 +334,15 @@ static void oracle_tests(shizc_engine *e, shizc_result *r) {
     CHECK(shizc_convert(e, "xう", r, error, sizeof error) == 0);
     CHECK(r->count >= 2 && r->items[0].cost == -870 && r->items[1].cost == -840);
     CHECK(!strcmp(r->items[1].text, "0123456789abcdefghijklmnopqrstuv宇"));
+    /* Reuse a candidate buffer as the reading. The longer winner must
+       not overwrite the raw bytes needed by the remaining paths. */
+    shizc_result *reuse = calloc(1, sizeof *reuse); CHECK(reuse);
+    for (size_t i = 0; i < r->count; ++i) {
+        strcpy(reuse->items[i].text, "xう");
+        CHECK(shizc_convert(e, reuse->items[i].text, reuse, error, sizeof error) == 0);
+        same_results(r, reuse);
+    }
+    free(reuse);
     /* x expands to 32 bytes, y to 31. Stay exact at 4095, fail at 4096,
        then convert again on the same engine without retaining stale state. */
     char input[129]; memset(input, 'x', 128); input[128] = 0;

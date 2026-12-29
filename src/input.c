@@ -172,6 +172,36 @@ static const uint16_t half_kana[86][2] = {
     {0xff72,0},{0xff74,0},{0xff66,0},{0xff9d,0},{0xff73,0xff9e},{0xff76,0},{0xff79,0}
 };
 
+/* U+FF61..U+FF9F in Unicode order. Keep the combining marks distinct from
+ * spacing ゛ and ゜. A standalone mark must never consume its neighbour. */
+static const uint16_t wide_kana[] = {
+    U'。',U'「',U'」',U'、',U'・',U'ヲ',U'ァ',U'ィ',
+    U'ゥ',U'ェ',U'ォ',U'ャ',U'ュ',U'ョ',U'ッ',U'ー',
+    U'ア',U'イ',U'ウ',U'エ',U'オ',U'カ',U'キ',U'ク',
+    U'ケ',U'コ',U'サ',U'シ',U'ス',U'セ',U'ソ',U'タ',
+    U'チ',U'ツ',U'テ',U'ト',U'ナ',U'ニ',U'ヌ',U'ネ',
+    U'ノ',U'ハ',U'ヒ',U'フ',U'ヘ',U'ホ',U'マ',U'ミ',
+    U'ム',U'メ',U'モ',U'ヤ',U'ユ',U'ヨ',U'ラ',U'リ',
+    U'ル',U'レ',U'ロ',U'ワ',U'ン',0x3099,0x309a
+};
+
+static uint32_t wide_katakana(uint32_t cp, const char *next, size_t remaining, size_t *offset) {
+    if (cp>=0xff61 && cp<=0xff9f) cp=wide_kana[cp-0xff61];
+    if ((cp>=0x3041 && cp<=0x3096) || cp==0x309d || cp==0x309e) cp+=0x60;
+    if (remaining<3 || cp<0x30a1 || cp>0x30fd) return cp;
+    int voiced=!memcmp(next,"\u3099",3) || !memcmp(next,"ﾞ",3);
+    if (!voiced && memcmp(next,"\u309a",3) && memcmp(next,"ﾟ",3)) return cp;
+    if (cp>=U'ハ' && cp<=U'ホ' && (cp-U'ハ')%3==0) cp+=voiced?1:2;
+    else if (!voiced) return cp;
+    else if (cp==U'ウ') cp=U'ヴ';
+    else if (cp>=U'ワ' && cp<=U'ヲ') cp+=U'ヷ'-U'ワ';
+    else if ((cp>=U'カ' && cp<=U'チ' && cp%2==1) ||
+             cp==U'ツ' || cp==U'テ' || cp==U'ト' || cp==U'ヽ') ++cp;
+    else return cp;
+    *offset+=3;
+    return cp;
+}
+
 int shizc_katakana(const char *input, char *output, size_t capacity, int halfwidth) {
     if (!input || !output || !capacity) return -1;
     size_t n = bounded_length(input, SHIZC_MAX_OUTPUT);
@@ -181,7 +211,7 @@ int shizc_katakana(const char *input, char *output, size_t capacity, int halfwid
         uint32_t cp; size_t bytes = shizc_utf8_decode(input+i, n-i, &cp);
         if (!bytes) return -1;
         i += bytes;
-        if ((cp >= 0x3041 && cp <= 0x3096) || cp == 0x309d || cp == 0x309e) cp += 0x60;
+        cp=wide_katakana(cp,input+i,n-i,&i);
         if (halfwidth && cp >= 0x30a1 && cp <= 0x30f6) {
             const uint16_t *p = half_kana[cp - 0x30a1];
             if (append_cp(buffer, sizeof(buffer), &used, p[0])) return -1;
@@ -199,6 +229,7 @@ int shizc_katakana(const char *input, char *output, size_t capacity, int halfwid
             if(cp>=0xff01 && cp<=0xff5e) cp-=0xfee0;
             switch (cp) {
                 case 0x3000: cp=0x20; break;
+                case 0xffe5: cp=0xa5; break;
                 case 0x3002: cp=0xff61; break; case 0x300c: cp=0xff62; break;
                 case 0x300d: cp=0xff63; break; case 0x3001: cp=0xff64; break;
                 case 0x30fb: cp=0xff65; break; case 0x30fc: cp=0xff70; break;
@@ -213,7 +244,9 @@ int shizc_katakana(const char *input, char *output, size_t capacity, int halfwid
     memcpy(output, buffer, used+1); return (int)used;
 }
 
-static int normalize_kana(const char *input, char *output, size_t capacity, int japanese, int finalize) {
+enum kana_target { KANA_EDIT, KANA_HIRAGANA, KANA_REVERSE };
+static int normalize_kana(const char *input, char *output, size_t capacity,
+                          enum kana_target target, int finalize) {
     if (!input || !output || !capacity) return -1;
     size_t n = bounded_length(input, SHIZC_MAX_OUTPUT);
     if (n >= SHIZC_MAX_OUTPUT) return -1;
@@ -222,6 +255,17 @@ static int normalize_kana(const char *input, char *output, size_t capacity, int 
         uint32_t cp; size_t bytes=shizc_utf8_decode(input+i,n-i,&cp);
         if(!bytes) return -1;
         i+=bytes;
+        /* Explicit width/script conversion only. Ordinary typing and Enter
+         * must retain literal half-width and decomposed input. */
+        if (target!=KANA_EDIT) {
+            cp=wide_katakana(cp,input+i,n-i,&i);
+            if (target==KANA_HIRAGANA && cp>=U'ヷ' && cp<=U'ヺ') {
+                /* These four voiced kana have no precomposed hiragana or
+                 * reverse rule. Keep them intact for Latin fallback. */
+                if (append_cp(buffer,sizeof(buffer),&used,U'わ'+cp-U'ヷ')) return -1;
+                cp=0x3099;
+            }
+        }
         if ((cp>=0x30a1 && cp<=0x30f6) || cp==0x30fd || cp==0x30fe) cp-=0x60;
         /* Widen only after trie matching so n', z shortcuts and punctuation
          * rules still consume the original keys. Leave pending letters alone. */
@@ -229,7 +273,7 @@ static int normalize_kana(const char *input, char *output, size_t capacity, int 
          * on cursor movement would split a trie prefix such as t'yu. */
         int prefix=!finalize && cp==0x27 && i>=2 &&
                    (lower_ascii(input[i-2])=='t' || lower_ascii(input[i-2])=='d');
-        if (japanese && !prefix) {
+        if (target==KANA_EDIT && !prefix) {
             if (cp=='\\' || cp==0xa5) cp=0xffe5;
             else if (cp==' ') cp=0x3000;
             else if ((cp>='!' && cp<='@') || (cp>='[' && cp<='`') ||
@@ -242,10 +286,10 @@ static int normalize_kana(const char *input, char *output, size_t capacity, int 
 }
 
 int shizc_hiragana(const char *input, char *output, size_t capacity) {
-    return normalize_kana(input,output,capacity,0,0);
+    return normalize_kana(input,output,capacity,KANA_HIRAGANA,0);
 }
 int shizc_japanese(const char *input, char *output, size_t capacity, int finalize) {
-    return normalize_kana(input,output,capacity,1,finalize);
+    return normalize_kana(input,output,capacity,KANA_EDIT,finalize);
 }
 
 int shizc_latin(const char *input, char *output, size_t capacity, int fullwidth) {
@@ -285,7 +329,7 @@ int shizc_latin(const char *input, char *output, size_t capacity, int fullwidth)
         return (int)used;
     }
     char hira[SHIZC_MAX_OUTPUT];
-    int hn = shizc_hiragana(input,hira,sizeof(hira));
+    int hn = normalize_kana(input,hira,sizeof(hira),KANA_REVERSE,0);
     if (hn<0) return -1;
     size_t n=(size_t)hn, used=0;
     char buffer[SHIZC_MAX_OUTPUT];buffer[0]='\0';
@@ -312,6 +356,7 @@ int shizc_latin(const char *input, char *output, size_t capacity, int fullwidth)
         } else {
             uint32_t cp; size_t bytes=shizc_utf8_decode(hira+i,n-i,&cp); i+=bytes;
             if(cp==0x3000) cp=0x20;
+            else if(cp==0xffe5 || cp==0xa5) cp=fullwidth?0xffe5:0xa5;
             else if(cp>=0xff01 && cp<=0xff5e) cp-=0xfee0;
             if (fullwidth) cp=cp==0x20?0x3000:(cp>=0x21 && cp<=0x7e?cp+0xfee0:cp);
             if (append_cp(buffer,sizeof(buffer),&used,cp)) return -1;

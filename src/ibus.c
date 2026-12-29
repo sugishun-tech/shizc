@@ -357,9 +357,9 @@ int main(int argc,char **argv) {
         if(!strcmp(argv[i],"--ibus")) by_ibus=TRUE;
         else if(!strcmp(argv[i],"--dictionary") && i+1<argc) dictionary=argv[++i];
         else if(!strcmp(argv[i],"--user-dictionary") && i+1<argc) {user_dictionary=argv[++i];explicit_user=TRUE;}
-        else if(!strcmp(argv[i],"--version")) {puts("shizc " SHIZC_VERSION);return 0;}
+        else if(!strcmp(argv[i],"--version")) {puts("shizc " SHIZC_VERSION);return fflush(stdout)==EOF || ferror(stdout);}
         else if(!strcmp(argv[i],"--help")) {
-            puts("ibus-engine-shizc [--ibus] [--dictionary FILE] [--user-dictionary FILE]");return 0;
+            puts("ibus-engine-shizc [--ibus] [--dictionary FILE] [--user-dictionary FILE]");return fflush(stdout)==EOF || ferror(stdout);
         } else {fputs("shizc: invalid command-line option\n",stderr);return 2;}
     }
     if(!explicit_user) user_dictionary=default_user_dictionary(user_path,sizeof(user_path));

@@ -49,6 +49,36 @@ static void enumerate(char *word,unsigned at,unsigned max) {
     if(at==max)return;
     for(unsigned i=0;alphabet[i];++i){word[at]=alphabet[i];enumerate(word,at+1,max);}
 }
+/* Check visible motion independently of the raw keystrokes. Alternate
+ * short compositions, edits and literal runs at a high rate. */
+static void check_motion(void) {
+    static const char keys[]="aiutctchwwwwwnnnyyxkQKBCZTD'zj!?-./[]";
+    static const enum shizc_key edits[]={SZ_KEY_BACKSPACE,SZ_KEY_DELETE,
+        SZ_KEY_LEFT,SZ_KEY_RIGHT,SZ_KEY_HOME,SZ_KEY_END,SZ_KEY_SHIFT};
+    uint32_t rng=0x34548955u;
+    for(unsigned i=0;i<65536;++i) {
+        if(i%64==0) shizc_session_reset(s);
+        rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;
+        enum shizc_key key=(rng&3)?SZ_KEY_TEXT:edits[(rng>>2)%(sizeof(edits)/sizeof(*edits))];
+        uint32_t cp=(unsigned char)keys[(rng>>10)%(sizeof(keys)-1)];
+        if((rng&63)==1) cp=0x1f600;
+        char before[SHIZC_MAX_OUTPUT];
+        size_t caret=s->preedit_cursor;
+        int move=key>=SZ_KEY_LEFT && key<=SZ_KEY_END;
+        if(move) {
+            strcpy(before,s->preedit);
+            size_t total=0;
+            for(size_t j=0;before[j];++j) total+=((unsigned char)before[j]&0xc0)!=0x80;
+            if(key==SZ_KEY_LEFT && caret) --caret;
+            if(key==SZ_KEY_RIGHT && caret<total) ++caret;
+            if(key==SZ_KEY_HOME) caret=0;
+            if(key==SZ_KEY_END) caret=total;
+        }
+        assert(shizc_session_key(s,NULL,key,cp,0)>=0);
+        invariant();
+        if(move) assert(!strcmp(before,s->preedit) && s->preedit_cursor==caret);
+    }
+}
 /* Compare each cached append with a complete render in a separate session.
  * Include mid-line edits, literal runs, pending chunks and rejected appends. */
 static void compare_appends(void) {
@@ -84,6 +114,8 @@ int main(void) {
      * Moving through those fixed letters must never parse them twice. */
     check("wwwwa");check("wwwwn");check("wwwwwk");check("wwwww");
     char word[8];enumerate(word,0,5);
+    check_motion();
+    puts("session editing: 65536 mixed events, visible cursor motion passed");
     compare_appends();
     puts("session editing: 32768 cached and full-render events matched");
     printf("session editing: %u strings, navigation/backspace/end no-op invariants passed\n",tested);

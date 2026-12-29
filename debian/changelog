@@ -1,3 +1,11 @@
+shizc (0.1.8) unstable; urgency=medium
+
+  * Fix cursor motion, kana previews and candidate list handling.
+  * Preserve dictionary inputs and make interrupted recovery restartable.
+  * Extend regression tests and add an offline full-dictionary check.
+
+ -- shizc contributors <shizc@localhost>  Tue, 29 Dec 2026 10:00:00 +0900
+
 shizc (0.1.7) unstable; urgency=medium
 
   * Support Japanese space, full-width symbols, digits and yen.

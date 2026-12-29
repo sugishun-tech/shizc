@@ -76,9 +76,10 @@ static int compose(const char *raw,const unsigned char *literal,size_t length,
         const char *text=raw+start;
         if(!literal[start]) {
             memcpy(part,text,n);part[n]='\0';
-            /* A following literal run closes the roman composition. The last
-             * run stays pending until Space/Enter, as in Mozc (n -> na/nya). */
-            int closed=finalize || end<length;
+            /* A following literal closes the roman run, even when rendering
+             * only the prefix up to the caret. The flag array has a zero
+             * sentinel so the final run can stay pending until Space/Enter. */
+            int closed=finalize || end<length || literal[end];
             int result=shizc_romaji(part,rendered,sizeof(rendered),closed);
             if(result<0 || shizc_japanese(rendered,rendered,sizeof(rendered),finalize)<0) return -1;
             n=strlen(rendered);text=rendered;
@@ -116,7 +117,12 @@ static int kana_reading(const shizc_session *s,char *output,size_t capacity) {
     size_t length=strlen(text);
     unsigned char fixed[SHIZC_MAX_INPUT];
     for(size_t i=0;i<length;++i) fixed[i]=text==s->raw && s->literal[i]==FIXED;
-    return compose(text,fixed,length,output,capacity,NULL,1);
+    fixed[length]=0;
+    /* Explicit kana conversion also folds direct half-width input and
+     * combining dakuten. Enter in edit mode keeps those scalars intact. */
+    char reading[SHIZC_MAX_OUTPUT];
+    if(compose(text,fixed,length,reading,sizeof(reading),NULL,1)<0) return -1;
+    return shizc_hiragana(reading,output,capacity);
 }
 static void clear_raw_tail(shizc_session *s,size_t length) {
     if(s->length>length) {
@@ -150,12 +156,11 @@ static int refresh(shizc_session *s) {
     if(n<0) return failure(s,"Output limit reached");
     if(old>(size_t)n) erase(s->preedit+n+1,old-(size_t)n);
     if(s->mode==SZ_EDIT && s->cursor<s->length) {
-        char converted[SHIZC_MAX_OUTPUT];
-        if(compose(s->raw,s->literal,s->cursor,converted,sizeof(converted),NULL,0)<0)
-            return failure(s,"Invalid input cursor");
-        s->preedit_cursor=chars(converted);
-        size_t total=chars(s->preedit);
-        if(s->preedit_cursor>total) s->preedit_cursor=total;
+        /* The suffix is materialized. Replaying a prefix alone can reopen
+         * a chunk closed by the character following the caret. */
+        size_t total=chars(s->preedit),right=chars(s->raw+s->cursor);
+        if(right>total) return failure(s,"Invalid input cursor");
+        s->preedit_cursor=total-right;
     } else s->preedit_cursor=chars(s->preedit);
     return 0;
 }
@@ -232,7 +237,11 @@ static void calendar_candidates(const char *reading,shizc_result *r) {
         while(end<r->count && strcmp(r->items[end].text,values[i])) ++end;
         if(end<pos) continue;
         if(end==r->count && r->count<SHIZC_MAX_CANDIDATES) ++r->count;
-        if(end==SHIZC_MAX_CANDIDATES) --end;
+        if(end==SHIZC_MAX_CANDIDATES) {
+            --end;
+            /* The engine reserves a slot for the original reading. */
+            if(!strcmp(r->items[end].text,reading)) --end;
+        }
         memmove(r->items+pos+1,r->items+pos,(end-pos)*sizeof(r->items[0]));
         strcpy(r->items[pos].text,values[i]);
         r->items[pos++].cost=r->items[0].cost;
@@ -308,6 +317,7 @@ static int replace(shizc_session *s,size_t from,size_t to,const char *text,
                   sizeof(rendered)-prefix,NULL,0);
     if(n<0) return failure(s,"Input limit reached");
     size_t caret=(append?s->stable_chars:0)+chars(rendered);
+    int remap=0;
     if(cursor<length) {
         char left[SHIZC_MAX_OUTPUT];
         if(compose(trial,literal,cursor,left,sizeof(left),NULL,0)<0)
@@ -321,6 +331,14 @@ static int replace(shizc_session *s,size_t from,size_t to,const char *text,
         for(size_t right=chars(trial+cursor);right>after;--right)
             cursor=next(trial,length,cursor);
         if(before<caret) caret=before;
+        /* A contraction can occur entirely on the right. Deleting x in
+         * xwwA closes ww as っ before literal A. Do not leave the raw
+         * cursor between the two w's when it should precede the kana. */
+        if(cursor>from+bytes && cursor<length) {
+            if(compose(trial,literal,cursor,left,sizeof(left),NULL,0)<0)
+                return failure(s,"Invalid input cursor");
+            remap=chars(left)!=caret;
+        }
     }
     if(s->spelling[0]) erase(s->spelling,sizeof(s->spelling));
     memcpy(s->raw+from,trial+from,length-from+1);
@@ -339,6 +357,7 @@ static int replace(shizc_session *s,size_t from,size_t to,const char *text,
         s->stable_input=length;s->stable_output=prefix+(size_t)n;
         s->stable_chars=caret;
     }
+    if(remap && materialize(s)<0) return -1;
     return 1;
 }
 int shizc_session_key(shizc_session *s,shizc_engine *engine,

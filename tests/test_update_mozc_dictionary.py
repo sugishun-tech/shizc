@@ -177,15 +177,47 @@ class UpdaterTests(unittest.TestCase):
         self.assertIn("rerun before building to recover any incomplete update", error.getvalue())
         self.assertNotIn("was rolled back", error.getvalue())
 
-    def test_restart_recovers_incomplete_install_even_after_interrupted_restore(self):
+    def prepared_stage(self):
         stage = self.project / ".mozc-dictionary-update"
         for relative, content in self.old.items():
             backup = stage / "backup" / relative
             backup.parent.mkdir(parents=True, exist_ok=True)
             backup.write_bytes(content)
-        (stage / "restore.tmp").write_bytes(b"interrupted restore")
         updater.write_json(stage / "transaction.json", {
             "state": "prepared", "existed": dict.fromkeys(updater.TARGETS, True)})
+        return stage
+
+    def test_interrupted_cleanup_does_not_require_deleted_backups(self):
+        stage = self.prepared_stage()
+        first = updater.TARGETS[0]
+        (self.project / first).write_bytes(b"partly installed")
+
+        def interrupted_cleanup(path):
+            (path / "backup" / first).unlink()
+            raise KeyboardInterrupt
+
+        with contextlib.redirect_stderr(io.StringIO()), \
+                mock.patch.object(updater.shutil, "rmtree", side_effect=interrupted_cleanup):
+            with self.assertRaises(KeyboardInterrupt):
+                updater.recover_transaction(self.project, stage)
+        self.assert_original()
+        updater.recover_transaction(self.project, stage)
+        self.assert_original()
+        self.assertFalse(stage.exists())
+
+    def test_missing_backup_leaves_all_destinations_untouched(self):
+        stage = self.prepared_stage()
+        (stage / "backup" / updater.TARGETS[-1]).unlink()
+        first = self.project / updater.TARGETS[0]
+        first.write_bytes(b"partly installed")
+        with self.assertRaises(OSError):
+            updater.recover_transaction(self.project, stage)
+        self.assertEqual(first.read_bytes(), b"partly installed")
+        self.assertTrue((stage / "transaction.json").exists())
+
+    def test_restart_recovers_incomplete_install_even_after_interrupted_restore(self):
+        stage = self.prepared_stage()
+        (stage / "restore.tmp").write_bytes(b"interrupted restore")
         (self.project / "data/dictionary00.txt").write_bytes(b"partly installed")
         with contextlib.redirect_stderr(io.StringIO()):
             updater.recover_transaction(self.project, stage)

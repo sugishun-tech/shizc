@@ -17,7 +17,8 @@ static unsigned checks;
 static void file_write(const char *path, const void *bytes, size_t n) {
     FILE *f = fopen(path, "wb"); CHECK(f); CHECK(fwrite(bytes, 1, n, f) == n); CHECK(fclose(f) == 0);
 }
-static int compile(const char *program, const char *out, const char *matrix, const char *words, int short_file) {
+static int compile_inputs(const char *program, const char *out, const char *matrix,
+                          const char *words, const char *extra, int short_file) {
     pid_t pid = fork(); CHECK(pid >= 0);
     if (!pid) {
         int null = open("/dev/null", O_WRONLY);
@@ -27,10 +28,13 @@ static int compile(const char *program, const char *out, const char *matrix, con
             struct rlimit limit = {100, 100};
             if (signal(SIGXFSZ, SIG_IGN) == SIG_ERR || setrlimit(RLIMIT_FSIZE, &limit)) _exit(125);
         }
-        execl(program, program, out, matrix, words, (char *)NULL); _exit(125);
+        execl(program, program, out, matrix, words, extra, (char *)NULL); _exit(125);
     }
     int status; CHECK(waitpid(pid, &status, 0) == pid);
     CHECK(WIFEXITED(status)); return WEXITSTATUS(status);
+}
+static int compile(const char *program, const char *out, const char *matrix, const char *words, int short_file) {
+    return compile_inputs(program, out, matrix, words, NULL, short_file);
 }
 static void check_unchanged(const char *out) {
     char bytes[16] = {0}; FILE *f = fopen(out, "rb"); CHECK(f);
@@ -88,6 +92,14 @@ int main(int argc, char **argv) {
     CHECK(compile(argv[1], output, matrix, words, 0) == 1); check_unchanged(output); unlink(words);
     const char *valid = "あ\t1\t1\t100\t亜\nあ\t1\t1\t200\t亜\na\t1\t1\t10\tA";
     file_write(words, valid, strlen(valid));
+    /* Test only disposable copies. Both the source and the matrix must survive. */
+    CHECK(compile(argv[1], words, matrix, words, 0) == 1);
+    char alternate[256]; snprintf(alternate, sizeof alternate, "%s/./matrix.txt", dir);
+    CHECK(compile(argv[1], alternate, matrix, words, 0) == 1);
+    file_write(copy, "# missing records", 17);
+    CHECK(compile_inputs(argv[1], output, matrix, words, copy, 0) == 1);
+    check_unchanged(output); check_no_temps(dir);
+    CHECK(compile(argv[1], copy, matrix, words, 0) == 0);
     const char *bad_matrices[] = {"2\n0\n10\n20\n", "2\n0\n10\n20\n30\n40\n", "2\n0\n10\n20\n99999\n", "8193\n"};
     for (size_t i = 0; i < sizeof bad_matrices / sizeof bad_matrices[0]; ++i) {
         file_write(matrix, bad_matrices[i], strlen(bad_matrices[i]));

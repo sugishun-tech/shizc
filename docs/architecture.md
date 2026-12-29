@@ -73,7 +73,8 @@ records, special emoji, kaomoji and postal-code tables. Dictionary words
 such as `日付` and `おみくじ` still appear as ordinary words.
 
 The runtime launches no helpers. There is no custom renderer, external
-service, update agent, calculator, date insertion or URL launcher. The
+service, update agent, calculator or URL launcher. For きょう and いま,
+the session adds local date and time candidates at conversion. The
 [optional dictionary updater](dictionary-update.md) is a separate source
 maintenance tool. The release build uses portable amd64 flags and avoids
 `-march=native`. The [measurements](measurements.md) compare shizc versions

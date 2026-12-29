@@ -89,6 +89,7 @@ static FILE *open_input(const char *path) {
 }
 static void load_records(const char *path, uint32_t pos, size_t *skipped) {
     FILE *f = open_input(path);
+    size_t before = nrecords + *skipped;
     char line[8192]; size_t lineno = 0;
     while (line_read(f, line, sizeof line, path, &lineno)) {
         if (!line[0] || line[0] == '#') continue;
@@ -122,6 +123,7 @@ static void load_records(const char *path, uint32_t pos, size_t *skipped) {
         };
     }
     if (fclose(f)) fail("input close failed");
+    if (before == nrecords + *skipped) input_error(path, lineno, "no dictionary records");
 }
 static int compare(const void *aa, const void *bb) {
     const Record *a = aa, *b = bb;
@@ -161,6 +163,16 @@ static void write_bytes(FILE *f, const void *buf, size_t n) {
 }
 int main(int argc, char **argv) {
     if (argc < 4) { fprintf(stderr, "usage: dictc OUTPUT.dat CONNECTION.txt DICTIONARY.txt [...]\n"); return 2; }
+    /* The atomic rename would otherwise replace a source file after a typo.
+     * Compare file identities so alternate spellings of a path also work. */
+    struct stat output;
+    if (!stat(argv[1], &output)) {
+        for (int i = 2; i < argc; ++i) {
+            struct stat input;
+            if (!stat(argv[i], &input) && input.st_dev == output.st_dev &&
+                input.st_ino == output.st_ino) fail("output must differ from all input files");
+        }
+    } else if (errno != ENOENT) { perror(argv[1]); return 1; }
     if (atexit(cleanup_output)) fail("cannot register output cleanup");
     uint32_t pos; unsigned char *matrix = load_matrix(argv[2], &pos);
     size_t skipped = 0;

@@ -90,6 +90,31 @@ int main(void) {
     assert(!strcmp(output,"kyou"));
     assert(shizc_latin("ヵヶゕゖ",output,sizeof(output),0)>=0);
     assert(!strcmp(output,"xkaxkexkaxke"));
+    /* Only explicit script/width conversion normalizes direct kana keys. */
+    for(int final=0;final<2;++final) {
+        assert(shizc_japanese("ｶﾞか\u3099",output,sizeof(output),final)==12);
+        assert(!strcmp(output,"ｶﾞか\u3099"));
+    }
+    assert(shizc_hiragana("ｶﾞ",output,sizeof(output))==3 && !strcmp(output,"が"));
+    assert(shizc_hiragana("わ\u3099ヸヹヺ",output,sizeof(output))==24);
+    assert(!strcmp(output,"わ\u3099ゐ\u3099ゑ\u3099を\u3099"));
+    assert(shizc_katakana(output,output,sizeof(output),0)==12 && !strcmp(output,"ヷヸヹヺ"));
+    assert(shizc_latin(output,output,sizeof(output),0)==12 && !strcmp(output,"ヷヸヹヺ"));
+    assert(shizc_hiragana("｢ｶﾞｯｺｳ､ﾊﾟﾝ｡｣",output,sizeof(output))>=0);
+    assert(!strcmp(output,"「がっこう、ぱん。」"));
+    assert(shizc_katakana("ｶﾞｯｺｳ･ﾊﾟﾝ･ｳﾞｧｰ",output,sizeof(output),0)>=0);
+    assert(!strcmp(output,"ガッコウ・パン・ヴァー"));
+    assert(shizc_latin("ｶﾞｯｺｳき\u3099んこうハ\u309aン",output,sizeof(output),0)>=0);
+    assert(!strcmp(output,"gakkouginkoupan"));
+    assert(shizc_latin("ｳﾞｧ¥",output,sizeof(output),1)>=0 && !strcmp(output,"ｖａ￥"));
+    assert(shizc_latin("￥",output,sizeof(output),0)==2 && !strcmp(output,"¥"));
+    assert(shizc_katakana("￥",output,sizeof(output),1)==2 && !strcmp(output,"¥"));
+    assert(shizc_hiragana("ｱﾞｶﾟﾊﾟﾞ",output,sizeof(output))>=0);
+    assert(!strcmp(output,"あ\u3099か\u309aぱ\u3099"));
+    static const char half[]="｡｢｣､･ｦｧｨｩｪｫｬｭｮｯｰｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝﾞﾟ";
+    static const char wide[]="。「」、・ヲァィゥェォャュョッーアイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン\u3099\u309a";
+    assert(shizc_katakana(half,output,sizeof(wide),0)>=0 && !strcmp(output,wide));
+    assert(shizc_katakana(output,output,sizeof(half),1)>=0 && !strcmp(output,half));
     assert(shizc_utf8_valid("日本語",9));
     assert(shizc_utf8_valid("\xf0\x9f\x98\x80",4));
     static const struct {unsigned char bytes[5];size_t length;} bad[]={
@@ -102,6 +127,7 @@ int main(void) {
         assert(shizc_romaji((const char*)bad[i].bytes,output,sizeof(output),1)<0);
         assert(shizc_katakana((const char*)bad[i].bytes,output,sizeof(output),1)<0);
         assert(shizc_hiragana((const char*)bad[i].bytes,output,sizeof(output))<0);
+        assert(shizc_japanese((const char*)bad[i].bytes,output,sizeof(output),1)<0);
         assert(shizc_latin((const char*)bad[i].bytes,output,sizeof(output),0)<0);
     }
     char tiny[4]="OLD";
@@ -109,6 +135,8 @@ int main(void) {
     assert(shizc_romaji("ka",tiny,4,1)==3 && !strcmp(tiny,"か"));
     strcpy(tiny,"OLD");
     assert(shizc_katakana("ガ",tiny,4,1)<0 && !strcmp(tiny,"OLD"));
+    assert(shizc_hiragana("ヷ",tiny,sizeof(tiny))<0 && !strcmp(tiny,"OLD"));
+    assert(shizc_hiragana("ｶﾞ",tiny,sizeof(tiny))==3 && !strcmp(tiny,"が"));
     assert(shizc_romaji("a",output,0,1)<0);
     assert(shizc_romaji(NULL,output,sizeof(output),1)<0);
     assert(shizc_katakana(NULL,output,sizeof(output),1)<0);
@@ -126,13 +154,14 @@ int main(void) {
         raw[n]=0;
         struct {char buffer[256];unsigned char guard[16];} guarded;
         size_t capacity=1+random32()%256;
-        for(unsigned transform=0;transform<4;++transform) {
+        for(unsigned transform=0;transform<5;++transform) {
             memset(&guarded,0xa5,sizeof(guarded));
             int result;
             if(transform==0) result=shizc_romaji(raw,guarded.buffer,capacity,(int)(trial&1u));
             else if(transform==1) result=shizc_katakana(raw,guarded.buffer,capacity,(int)(trial&1u));
             else if(transform==2) result=shizc_hiragana(raw,guarded.buffer,capacity);
-            else result=shizc_latin(raw,guarded.buffer,capacity,(int)(trial&1u));
+            else if(transform==3) result=shizc_latin(raw,guarded.buffer,capacity,(int)(trial&1u));
+            else result=shizc_japanese(raw,guarded.buffer,capacity,(int)(trial&1u));
             if(result>=0) {
                 assert(shizc_utf8_valid(raw,n));assert((size_t)result<capacity);
                 assert(guarded.buffer[result]==0);assert(shizc_utf8_valid(guarded.buffer,(size_t)result));
@@ -145,6 +174,6 @@ int main(void) {
             for(size_t k=0;k<sizeof(guarded.guard);++k) assert(guarded.guard[k]==0xa5);
         }
     }
-    puts("input: romaji, kana/Latin widths, UTF-8 rejection, boundaries, 200000 transform fuzz cases passed");
+    puts("input: romaji, kana/Latin widths, UTF-8 rejection, boundaries, 250000 transform fuzz cases passed");
     return 0;
 }
